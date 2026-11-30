@@ -1256,7 +1256,7 @@ export function planDemandGenChannelChange(current, wanted) {
 }
 
 /** Google Ads limits for a promotion asset ("promocja"). */
-export const PROMOTION_LIMITS = { targetChars: 25 };
+export const PROMOTION_LIMITS = { targetChars: 25, codeChars: 15 };
 
 /** Discount modifiers Google accepts on a promotion asset. */
 const PROMOTION_MODIFIERS = new Set(['UP_TO']);
@@ -1275,8 +1275,8 @@ const PROMOTION_MODIFIERS = new Set(['UP_TO']);
  * (REQUIRED_NONEMPTY_LIST), so the URL is required here rather than optional.
  *
  * @param {{promotionTarget: string, percentOff?: number, moneyAmountOff?: number,
- *          currency?: string, ordersOverAmount?: number, discountModifier?: string,
- *          finalUrl?: string}} p
+ *          currency?: string, ordersOverAmount?: number, promotionCode?: string,
+ *          discountModifier?: string, finalUrl?: string}} p
  * @returns {{valid: boolean, reasons: string[]}}
  */
 export function checkPromotion(p) {
@@ -1298,6 +1298,11 @@ export function checkPromotion(p) {
     reasons.push(`Próg zamówienia (${p.ordersOverAmount}) nie jest wyższy od rabatu (${p.moneyAmountOff}) — taka promocja nie ma sensu.`);
   }
   if (hasMin && !String(p.currency ?? '').trim()) reasons.push('orders_over_amount wymaga waluty (currency) — tej samej co rabat.');
+
+  // Code and minimum order are the two forms of the API's `promotion_trigger` oneof.
+  const code = String(p.promotionCode ?? '').trim();
+  if (code && [...code].length > PROMOTION_LIMITS.codeChars) reasons.push(`promotion_code ma ${[...code].length} znaków (limit ${PROMOTION_LIMITS.codeChars}): "${code}"`);
+  if (code && hasMin) reasons.push('Podano naraz promotion_code i orders_over_amount — Google przyjmuje tylko jedno z dwóch.');
 
   if (!String(p.finalUrl ?? '').trim()) reasons.push('Brak final_url — Google wymaga adresu docelowego na assecie promocji.');
 

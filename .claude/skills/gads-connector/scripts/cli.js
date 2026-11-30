@@ -1701,7 +1701,7 @@ async function main() {
     }
 
     else if (action === 'add-promotion-assets') {
-      if (!args.input) throw new Error('add-promotion-assets wymaga --input=mapa.csv (kolumny: level,campaign_id|ad_group_id|ad_group_name,promotion_target,percent_off|money_amount_off,currency,orders_over_amount,discount_modifier,occasion,language,final_url,start_date,end_date)');
+      if (!args.input) throw new Error('add-promotion-assets wymaga --input=mapa.csv (kolumny: level,campaign_id|ad_group_id|ad_group_name,promotion_target,percent_off|money_amount_off,currency,orders_over_amount|promotion_code,discount_modifier,occasion,language,final_url,start_date,end_date)');
       const rows = parseCsv(readFileSync(path.resolve(args.input), 'utf8'));
       if (rows.length === 0) throw new Error(`Plik --input jest pusty lub bez wierszy danych: ${args.input}`);
       const items = rows.map((r, i) => ({
@@ -1714,6 +1714,7 @@ async function main() {
         moneyAmountOff: r.money_amount_off,
         currency: r.currency,
         ordersOverAmount: r.orders_over_amount,
+        promotionCode: r.promotion_code,
         discountModifier: r.discount_modifier,
         occasion: r.occasion,
         language: r.language,

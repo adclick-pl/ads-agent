@@ -695,7 +695,9 @@ node scripts/cli.js --action=add-promotion-assets --customer=1234567890 --input=
 
 Give **either** `percent_off` **or** `money_amount_off` + `currency`, never both and
 never neither. `orders_over_amount` (the minimum order value) rides on the same
-currency as the discount and must exceed it. Optional: `discount_modifier=UP_TO`,
+currency as the discount and must exceed it. `promotion_code` (max 15 characters)
+shows the discount code under the ad; it excludes `orders_over_amount` — the API
+takes one of the two. Optional: `discount_modifier=UP_TO`,
 `occasion`, and a `start_date`/`end_date` pair — supply both dates or neither;
 omitting them runs the promotion until you retire it.
 

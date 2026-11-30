@@ -3886,8 +3886,8 @@ export async function addPriceAssets(customerId, items, dryRun = false, loginCus
  * @param {string} customerId
  * @param {Array<{level: string, campaignId?: string, adGroupId?: string, adGroupName?: string,
  *                promotionTarget: string, percentOff?: number, moneyAmountOff?: number,
- *                currency?: string, ordersOverAmount?: number, discountModifier?: string,
- *                occasion?: string, language?: string, finalUrl?: string,
+ *                currency?: string, ordersOverAmount?: number, promotionCode?: string,
+ *                discountModifier?: string, occasion?: string, language?: string, finalUrl?: string,
  *                startDate?: string, endDate?: string, label?: string}>} items
  * @param {boolean} [dryRun=false]
  * @param {string} [loginCustomerId]
@@ -3912,6 +3912,7 @@ export async function addPromotionAssets(customerId, items, dryRun = false, logi
       moneyAmountOff: num(it.moneyAmountOff),
       currency: String(it.currency ?? '').trim().toUpperCase(),
       ordersOverAmount: num(it.ordersOverAmount),
+      promotionCode: String(it.promotionCode ?? '').trim(),
       discountModifier: String(it.discountModifier ?? '').trim().toUpperCase(),
       occasion: String(it.occasion ?? '').trim().toUpperCase(),
       language: String(it.language || 'pl').trim(),
@@ -3936,10 +3937,12 @@ export async function addPromotionAssets(customerId, items, dryRun = false, logi
     throw new Error(`🛑 Zablokowano — ${problems.length} problem(ów) walidacji, nic nie zapisano:\n${problems.map((m) => `  • ${m}`).join('\n')}`);
   }
 
+  // percent_off is in micros of a PERCENT: 1% = 10 000, so 15% = 150 000 (×1 000 000 is "Too high").
+  const percentMicros = (pct) => Math.round(pct * 10_000);
   const parentOf = (r) => r.level === 'campaign' ? r.campaignId : r.level === 'ad_group' ? r.adGroupId : 'acct';
   const identityOf = (r) => promotionIdentity(
     r.promotionTarget,
-    r.percentOff ? Math.round(r.percentOff * 1_000_000) : null,
+    r.percentOff ? percentMicros(r.percentOff) : null,
     r.moneyAmountOff ? Math.round(r.moneyAmountOff * 1_000_000) : null,
     r.currency,
     r.ordersOverAmount ? Math.round(r.ordersOverAmount * 1_000_000) : null);
@@ -3963,7 +3966,8 @@ export async function addPromotionAssets(customerId, items, dryRun = false, logi
   }
 
   const describe = (r) => `${r.promotionTarget}: ${r.moneyAmountOff ? `${r.moneyAmountOff} ${r.currency}` : `${r.percentOff}%`}`
-    + `${r.ordersOverAmount ? ` przy zamówieniu od ${r.ordersOverAmount} ${r.currency}` : ''} [${r.language}]`;
+    + `${r.ordersOverAmount ? ` przy zamówieniu od ${r.ordersOverAmount} ${r.currency}` : ''}`
+    + `${r.promotionCode ? ` z kodem ${r.promotionCode}` : ''} [${r.language}]`;
   const plan = {
     toCreate: toCreate.map((r) => ({ level: r.level, parent: parentOf(r), promocja: describe(r), finalUrl: r.finalUrl || null, okres: r.startDate ? `${r.startDate}..${r.endDate}` : 'bez dat (do odwołania)' })),
     skipped: skipped.map((r) => ({ level: r.level, parent: parentOf(r), promocja: describe(r), reason: r.reason })),
@@ -3979,9 +3983,10 @@ export async function addPromotionAssets(customerId, items, dryRun = false, logi
     toCreate.forEach((r, i) => {
       const assetRef = `customers/${cleanCustomerId}/assets/${-(i + 1)}`;
       const promo = { promotion_target: r.promotionTarget, language_code: r.language };
-      if (r.percentOff) promo.percent_off = Math.round(r.percentOff * 1_000_000);
+      if (r.percentOff) promo.percent_off = percentMicros(r.percentOff);
       else promo.money_amount_off = { currency_code: r.currency, amount_micros: Math.round(r.moneyAmountOff * 1_000_000) };
       if (r.ordersOverAmount) promo.orders_over_amount = { currency_code: r.currency, amount_micros: Math.round(r.ordersOverAmount * 1_000_000) };
+      if (r.promotionCode) promo.promotion_code = r.promotionCode;
       if (r.discountModifier) promo.discount_modifier = r.discountModifier;
       if (r.occasion) promo.occasion = r.occasion;
       if (r.startDate) { promo.start_date = r.startDate; promo.end_date = r.endDate; }
