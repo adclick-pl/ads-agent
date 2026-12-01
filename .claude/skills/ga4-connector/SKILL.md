@@ -157,10 +157,16 @@ node $C --action=report --property=123456789 --days=30 \
 node $C --action=streams --property=123456789
 node $C --action=ads-links --property=123456789
 node $C --action=attribution --property=123456789
+node $C --action=event-rules --property=123456789   # reguły „utwórz/zmień zdarzenie”, tabela na strumień
 
 # „GA4 nie zgadza się z Ads" — jeden rzut na całość
 node $C --action=diagnose --property=123456789 --days=30 --json
 ```
+
+`event-rules` pokazuje zdarzenia, które GA4 tworzy albo zmienia regułami w strumieniu
+(np. `event_name = page_view AND page_location ~ /dziekujemy/`). Sprawdź je, gdy kluczowe
+zdarzenie przestało się liczyć po zmianie adresów URL na stronie — reguła przestaje
+wtedy pasować bez żadnego błędu.
 
 Pełna lista akcji i opcji: `node $C --help`.
 

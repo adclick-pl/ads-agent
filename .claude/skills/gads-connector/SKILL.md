@@ -701,13 +701,20 @@ takes one of the two. Optional: `discount_modifier=UP_TO`,
 `occasion`, and a `start_date`/`end_date` pair — supply both dates or neither;
 omitting them runs the promotion until you retire it.
 
-Idempotent on **target + discount per level**, deliberately not on the target alone:
-one account legitimately runs "Todo el pedido" at different discounts per market, and
-keying on the target would silently skip the second one as a duplicate.
+Idempotent on **target + discount + code per level**, deliberately not on the target
+alone: one account legitimately runs "Todo el pedido" at different discounts per
+market, and keying on the target would silently skip the second one as a duplicate.
 
-Promotion assets are **immutable**, like callouts. Changing a live promotion means
-adding the replacement and then retiring the old link with `pause-assets` — in that
-order, so the ads are never left without one. Note this is a Google Ads asset and has
+Changing a live promotion means, **by default**, adding the replacement and then
+retiring the old link with `pause-assets` — in that order, so the ads are never left
+without one, and each offer keeps its own statistics. The exception is a shop that
+only renamed the code of a running offer: `update-promotion-assets` swaps the code in
+place (everywhere the asset is linked), and the old code's statistics carry over under
+the new one. Use it only when a separate history is not worth it.
+
+```bash
+node scripts/cli.js --action=update-promotion-assets --customer=1234567890 --assets=111,222 --promotion-code=NEWCODE
+``` Note this is a Google Ads asset and has
 nothing to do with a **Merchant Center promotion**: the asset decorates text ads, the
 Merchant one decorates Shopping and free listings. An account that wants the discount
 in both places has to set it up in both.

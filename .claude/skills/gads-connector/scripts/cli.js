@@ -50,6 +50,7 @@ import {
   updateAdAssets,
   addCallouts,
   addPromotionAssets,
+  updatePromotionCode,
   pauseCallouts,
   setAssetLinkStatus,
   addStructuredSnippets,
@@ -554,6 +555,10 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
                           Tak wraca się do poprzedniej wersji niezmienialnego zasobu
                           (promocja, objaśnienie) — zamiast tworzyć kopię tego, co konto
                           już ma. Te same argumenty co pause-assets.
+  update-promotion-assets WYJĄTEK: zmienia sam kod istniejących promocji w miejscu (statystyki
+                          starego kodu przechodzą na nowy). Domyślnie nowa promocja =
+                          add-promotion-assets + pause-assets starej. Symulacja walidowana
+                          przez Google. --assets="ID1,ID2" --promotion-code=NOWYKOD.
   add-structured-snippets Dodaje fragmenty strukturalne na poziomie konta/kampanii/grupy.
                           Idempotentne po NAGŁÓWKU na danym poziomie. --input=mapa.csv
                           (kolumny: level,campaign_id|ad_group_id|ad_group_name,header,
@@ -1724,6 +1729,13 @@ async function main() {
         label: `${r.promotion_target || r.target || 'promocja'} (wiersz ${i + 2})`,
       }));
       const result = await addPromotionAssets(customerId, items, dryRun, loginCustomerId, { domain: args.domain });
+      console.log(JSON.stringify(result, null, 2));
+    }
+
+    else if (action === 'update-promotion-assets') {
+      if (!args.assets || !args['promotion-code']) throw new Error('update-promotion-assets wymaga --assets="ID1,ID2" i --promotion-code=NOWYKOD');
+      const ids = String(args.assets).split(',').map((s) => s.trim()).filter(Boolean);
+      const result = await updatePromotionCode(customerId, ids, args['promotion-code'], dryRun, loginCustomerId);
       console.log(JSON.stringify(result, null, 2));
     }
 

@@ -17,5 +17,6 @@ export {
 export {
     resolveAccount,
     accountSlug,
+    loadAccounts,
     clientsDir,
 } from '../../gads-connector/scripts/accounts.js';

@@ -8,7 +8,8 @@ description: >
   z okresów trzymają cel).
   USE WHEN użytkownik prosi o „audyt słów kluczowych", „przegląd słów kluczowych",
   „które słowa wstrzymać", „co przepala w słowach kluczowych",
-  „/gads-przeglad-slow-kluczowych".
+  „słowa kluczowe na wszystkich kontach", „/gads-przeglad-slow-kluczowych".
+  Jedno konto albo wszystkie naraz (--all: raport każdego konta + raport zbiorczy HTML).
   NIE używaj gdy użytkownik pyta o WYSZUKIWANE HASŁA / negatywy (→ `gads-wykluczenia-hasel`)
   ani o SZUKANIE NOWYCH słów kluczowych — inny proces.
   Triggers: „audyt słów kluczowych", „przegląd słów kluczowych", „które słowa wstrzymać",
@@ -42,8 +43,10 @@ wstrzymuje albo zawęża dopasowanie, a nie wyklucza.
 
 ## KROK 1 — Ustal konto
 
-Alias z `.claude/accounts.json` albo 10-cyfrowy customer ID. Jeśli użytkownik nie podał
-— zapytaj. Aliasy widać w rejestrze:
+Alias z `.claude/accounts.json` albo 10-cyfrowy customer ID. „Wszystkie konta" → tryb
+`--all` (KROK 2a) — wtedy KROK 1,5 i 1,7 pomijasz: konto bez `businessType` w configu
+idzie jako leadgen, a raport zbiorczy to i tak tylko lista pewnych do wstrzymania.
+Jeśli użytkownik nie podał konta — zapytaj. Aliasy widać w rejestrze:
 
 ```bash
 node -e "const {loadAccounts}=require('./.claude/skills/gads-connector/scripts/accounts.js'); loadAccounts().forEach(a=>console.log(a.key,'—',a.name))"
@@ -157,6 +160,35 @@ Konto bez słów kluczowych (same PMax / Shopping / DSA) kończy się komunikate
   z `config.json`.
 - `--out=<folder>` — inny folder zapisu (domyślnie: `Konta Google Ads/{alias}/Optymalizacja`).
 - `--accounts-dir=<ścieżka>` — katalog, od którego szukamy `.claude/accounts.json`.
+
+## KROK 2a — Wszystkie konta
+
+```bash
+node .claude/skills/gads-przeglad-slow-kluczowych/scripts/przeglad-slow-kluczowych.js --all --open
+```
+
+Bierze każde konto z `.claude/accounts.json` (bez konta menedżera), robi dla każdego
+pełny raport i CSV jak w KROK 2, a na końcu **raport zbiorczy HTML**
+`Konta Google Ads/_raporty/YYYY-MM-DD-slowa-kluczowe.html`. Raport zbiorczy jest
+zawsze w HTML — nie składaj go ręcznie w innym formacie.
+
+Raport zbiorczy pokazuje dane wprost, bez klikania w raporty kont: KPI (słowa do
+wstrzymania, ich koszt z roku i z 30 dni), uwagi (konta bez propozycji, bez aktywnych
+słów, z błędem), potem karta każdego konta z pewnymi kandydatami — kampania, tabela słów
+(grupa, rok, 30 dni, powód) i polecenie wstrzymania do skopiowania. Na końcu 25
+największych pozycji „do sprawdzenia" ze wszystkich kont w jednej tabeli, bez polecenia.
+
+- `--konta-json=<plik>` — gotowa lista kont zamiast rejestru (`{konta: [{key, id, name,
+  currency, loginId, timezone, config, raportyDir}], pominiete: []}`): dla instalacji,
+  które trzymają klientów i cele gdzie indziej. `config` = pola z `config.json`,
+  `raportyDir` = folder raportu konta.
+- `--out=<plik.html>` — inna ścieżka raportu zbiorczego.
+- `--connector-cli=<ścieżka>` — ścieżka CLI konektora w poleceniach wstrzymania
+  (domyślnie `.claude/skills/gads-connector/scripts/cli.js`).
+- `--verbose` — pełny log każdego konta zamiast jednej linii.
+
+Referując wynik (KROK 3), podaj pewne ze wszystkich kont razem: konto, słowo, koszt
+roczny, powód. Wstrzymanie (KROK 3,5) — osobno dla każdego konta, po potwierdzeniu.
 
 ## KROK 3 — Zreferuj wyniki
 
@@ -332,6 +364,13 @@ stawka jest największa.
 Słowo trafia do „pewnych", gdy ma **choć jeden pewny sygnał** — trzy niepewne
 sygnały to nadal niepewność, więc heurystyki się nie sumują.
 
+**„Pewny" wymaga próby i nie dotyczy brandu.** Pewny sygnał spada do „do sprawdzenia"
+(z dopiskiem w powodzie), gdy słowo ma **mniej niż 20 kliknięć w roku**
+(`MIN_KLIKNIEC_ROK`) albo jest w kampanii brandowej. Przy drogim kliknięciu słowo
+z kilkunastoma kliknięciami przekracza 3× koszt konwersji kampanii, choć przy typowym
+współczynniku konwersji brak sprzedaży w takiej próbce niczego nie dowodzi. Wstrzymanie
+słowa brandowego to decyzja strategiczna, nie wniosek z liczb.
+
 **Ochrona przez wynik — działa w obie strony i jest CICHYM FILTREM.** Słowo
 trzymające cel w **którymkolwiek** okresie znika z list i nigdzie się w raporcie nie
 pojawia (licznik zostaje tylko w logu). Każdy okres ma inną przewagę: rok ma więcej
@@ -401,6 +440,11 @@ kampanii ma własny cel.
   nie ma własnego kosztu konwersji, a to właśnie kampanie przepalające budżet
   w całości.
 - **Limit tabel** — 100 wierszy, z informacją o pominięciu i kryterium sortowania.
+- **Tryb `--all`: pobieranie równoległe, ocena po kolei.** Waluta jest stanem modułu
+  `format.js`, więc pobieranie (4 konta naraz) nie formatuje kwot, a ocena i raport
+  konta ustawiają walutę i nie oddają sterowania — inne konto nie wejdzie im w środek.
+  Kwoty z kont w różnych walutach raport zbiorczy sumuje osobno dla każdej waluty.
+  Raport zbiorczy: `scripts/raport-zbiorczy.js`.
 - **Kolor niesie informację, nie dekoruje.** Kolumna wyniku (ROAS / koszt konwersji)
   w panelu 3 jest tintowana względem poprzeczki **tej kampanii**: ≥ cel zielony,
   50–100% żółty, < 50% czerwony. Koszt dostaje pasek skali względem najdroższego
@@ -436,6 +480,9 @@ Dwie pułapki znalezione pomiarem:
   pisana ręcznie w KROK 4. **Nieczytana przez skrypt.**
 
 Folder wyjściowy można nadpisać flagą `--out=<folder>`.
+
+Tryb `--all`: raporty kont jak wyżej (albo w `raportyDir` z `--konta-json`) i raport
+zbiorczy `Konta Google Ads/_raporty/YYYY-MM-DD-slowa-kluczowe.html`.
 
 ## Powiązane
 

@@ -16,9 +16,18 @@
  *
  * Użycie:
  *   node przeglad-slow-kluczowych.js --account={alias|ID} [--out=<folder>] [--open]
+ *   node przeglad-slow-kluczowych.js --all [--konta-json=<plik>] [--out=<plik.html>] [--open]
  *
  * Opcje:
- *   --account       alias z .claude/accounts.json albo 10-cyfrowy customer ID (wymagane)
+ *   --account       alias z .claude/accounts.json albo 10-cyfrowy customer ID
+ *   --all           wszystkie konta z .claude/accounts.json (bez MCC): raport każdego konta
+ *                   + raport zbiorczy Konta Google Ads/_raporty/RRRR-MM-DD-slowa-kluczowe.html
+ *   --konta-json    (z --all) gotowa lista kont zamiast rejestru: {konta: [{key, id, name,
+ *                   currency, loginId, timezone, config, raportyDir}], pominiete: [...]}
+ *                   — dla instalacji, które trzymają klientów i ich cele gdzie indziej
+ *   --out           jedno konto: folder raportu; --all: ścieżka raportu zbiorczego
+ *   --connector-cli (z --all) ścieżka CLI konektora w poleceniach wstrzymania raportu zbiorczego
+ *                   (domyślnie .claude/skills/gads-connector/scripts/cli.js)
  *   --accounts-dir  katalog, od którego szukamy .claude/accounts.json (domyślnie: bieżący)
  *   --out           folder raportu (domyślnie: Konta Google Ads/{alias}/Optymalizacja)
  *   --typ           ecom | leadgen — nadpisuje config.json i wykrywanie automatyczne
@@ -28,16 +37,17 @@
  */
 
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'fs';
-import { join, isAbsolute, resolve } from 'path';
+import { join, isAbsolute, resolve, dirname } from 'path';
 import { execFileSync } from 'child_process';
 
-import { runRawQuery, resolveAccount, getAccountTimezone, accountSlug, clientsDir } from './connector.js';
+import { runRawQuery, resolveAccount, getAccountTimezone, accountSlug, clientsDir, loadAccounts } from './connector.js';
 import { setCurrency, getDates, formatDate, fmt, fmtMoney } from './format.js';
 import {
     fetchKeywordList, fetchMetrics30, fetchMetricsYear, fetchCampaignTargets,
     mergeMetrics, campaignAverages, buildPauseModel, buildCandidatesCsv,
 } from './analiza.js';
 import { buildReport } from './raport-html.js';
+import { buildZbiorczy } from './raport-zbiorczy.js';
 
 // ============================================================
 // ARGUMENTY
@@ -51,8 +61,9 @@ const args = process.argv.slice(2).reduce((acc, arg) => {
     return acc;
 }, {});
 
-if (!args.account) {
+if (!args.account && !args.all) {
     console.error('Użycie: node przeglad-slow-kluczowych.js --account={alias|ID} [--out=<folder>] [--open]');
+    console.error('        node przeglad-slow-kluczowych.js --all [--konta-json=<plik>] [--out=<plik.html>] [--open]');
     process.exit(1);
 }
 
@@ -245,56 +256,44 @@ function loadClientConfig(clientDir) {
 }
 
 // ============================================================
-// MAIN
+// PRZEGLĄD JEDNEGO KONTA
 // ============================================================
 
-async function main() {
-    const accountsDir = args['accounts-dir'] || process.cwd();
-    const account = await ustalKonto(args.account, accountsDir);
-    setCurrency(account.currency);
-    // Daty liczone w strefie konta (zwykle dopiero po `ustalKonto`, bo tam ją dociągamy).
+// Dwie fazy, bo waluta jest stanem modułu `format.js`. Pobieranie (async) nie formatuje
+// kwot, więc przy --all konta mogą się pobierać równolegle. Ocena i raport (sync) ustawiają
+// walutę konta i nie oddają sterowania — inne konto nie wejdzie im w środek.
+async function pobierzDane(account, log) {
     const dates = getDates(account.timezone);
+    log(`   30 dni: ${dates.days30.start} → ${dates.days30.end} | rok: ${dates.days365.start} → ${dates.days365.end}`);
+    log('   Pobieram listę słów kluczowych...');
+    const map = await fetchKeywordList(account);
+    if (map.size === 0) return { dates, map };
+    log('   Pobieram metryki 30 dni i roczne, cele kampanii...');
+    const [m30, mRok, celeKampanii] = await Promise.all([
+        fetchMetrics30(account, dates.days30),
+        fetchMetricsYear(account, dates.days365),
+        fetchCampaignTargets(account),
+    ]);
+    const dop30 = mergeMetrics(map, m30, 'd30');
+    mergeMetrics(map, mRok, 'rok');
+    return { dates, map, celeKampanii, dop30 };
+}
 
-    // Folder klienta wg konwencji pakietu: Konta Google Ads/<alias>/Optymalizacja/…
-    // (stara nazwa `Klienci/` działa dalej — patrz clientsDir w gads-connector)
-    const clientDir = join(clientsDir(), String(account.key).toLowerCase());
-    const outputDir = args.out
-        ? (isAbsolute(args.out) ? args.out : resolve(process.cwd(), args.out))
-        : join(clientDir, 'Optymalizacja');
-    mkdirSync(outputDir, { recursive: true });
-
-    const cfg = loadClientConfig(clientDir);
+// Zwraca podsumowanie konta dla raportu zbiorczego. Liczby, nie sformatowane teksty —
+// poza opisem powodu, który powstaje tu, przy ustawionej walucie konta.
+function ocenKonto(account, dane, { cfg, outputDir, log }) {
+    setCurrency(account.currency);
+    const { dates, map, celeKampanii, dop30 } = dane;
+    const wynik = { key: account.key, name: account.name, currency: account.currency || 'PLN' };
+    if (map.size === 0) {
+        log('\n⚠️  Konto nie ma żadnych słów kluczowych (same PMax / Shopping / DSA?) — nie ma czego audytować.');
+        return { ...wynik, status: 'brak-slow', aktywne: 0, wszystkie: 0 };
+    }
 
     // Cele: flaga CLI > config.json > (automatyczne wykrycie typu po wartości konwersji).
     const targetRoas = args['cel-roas'] != null ? Number(args['cel-roas']) : (cfg.targetRoas ?? null);
     const targetCpa = args['cel-cpa'] != null ? Number(args['cel-cpa']) : (cfg.targetCpa ?? null);
     const cele = { roas: targetRoas, cpa: targetCpa };
-    const industry = cfg.industry || '';
-
-    console.log(`\n🔑 Przegląd słów kluczowych — ${account.name}`);
-    console.log(`   30 dni: ${dates.days30.start} → ${dates.days30.end} | rok: ${dates.days365.start} → ${dates.days365.end}\n`);
-
-    console.log('   Pobieram listę słów kluczowych...');
-    const map = await fetchKeywordList(account);
-    if (map.size === 0) {
-        console.log('\n⚠️  Konto nie ma żadnych słów kluczowych (same PMax / Shopping / DSA?) — nie ma czego audytować.');
-        return;
-    }
-
-    console.log('   Pobieram metryki 30 dni (+ udział wyświetleń)...');
-    const m30 = await fetchMetrics30(account, dates.days30);
-    const dop30 = mergeMetrics(map, m30, 'd30');
-
-    console.log('   Pobieram metryki roczne...');
-    const mRok = await fetchMetricsYear(account, dates.days365);
-    mergeMetrics(map, mRok, 'rok');
-
-    console.log('   Pobieram cele kampanii (tROAS / tCPA)...');
-    const celeKampanii = await fetchCampaignTargets(account);
-
-    const keywords = [...map.values()];
-    const avg30 = campaignAverages(keywords, 'd30');
-    const avgRok = campaignAverages(keywords, 'rok');
 
     // Typ konta: flaga CLI > config.businessType. Świadomie BEZ auto-detekcji z danych —
     // wcześniejsza heurystyka `wartoscRoczna > 0 → ecom` była fałszywa: konta leadgen
@@ -309,46 +308,177 @@ async function main() {
     const typ = String(args.typ || cfg.businessType || '').toLowerCase();
     const isEcom = ['ecom', 'ecommerce'].includes(typ);
     if (!typ) {
-        console.log(`   ⚠ Nie podano typu konta (brak config.businessType i --typ) — zakładam leadgen.`);
-        console.log(`     Dla konta ecom uruchom z --typ=ecom albo dopisz \`"businessType":"ecom"\` do Konta Google Ads/${account.key}/config.json.`);
+        log(`   ⚠ Nie podano typu konta (brak config.businessType i --typ) — zakładam leadgen.`);
+        log(`     Dla konta ecom uruchom z --typ=ecom albo dopisz \`"businessType":"ecom"\` do Konta Google Ads/${account.key}/config.json.`);
     }
-    console.log(`   Tryb: ${isEcom ? 'e-commerce (ROAS)' : 'lead gen (koszt konwersji)'}`
+    log(`   Tryb: ${isEcom ? 'e-commerce (ROAS)' : 'lead gen (koszt konwersji)'}`
         + `${isEcom && targetRoas ? ` · cel ROAS ${targetRoas}` : ''}`
         + `${!isEcom && targetCpa ? ` · cel koszt konw. ${fmtMoney(targetCpa)}` : ''}`);
 
+    const keywords = [...map.values()];
+    const avg30 = campaignAverages(keywords, 'd30');
+    const avgRok = campaignAverages(keywords, 'rok');
     const pause = buildPauseModel(keywords, avg30, avgRok, cele, isEcom, celeKampanii);
-
     const model = { keywords, avg30, avgRok };
     const aktywneKw = keywords.filter(kw => kw.aktywne);
 
     const zCelem = Object.values(celeKampanii).filter(c => c.roas || c.cpa).length;
-    console.log(`\n   ✓ Słów kluczowych: ${keywords.length} (aktywnych: ${aktywneKw.length}) · z metrykami 30 dni: ${dop30}`);
-    console.log(`   ✓ Kampanii z własnym celem (tROAS/tCPA): ${zCelem}/${Object.keys(celeKampanii).length}`);
-    console.log(`   ✓ Do wstrzymania: pewne ${pause.pewne.length} · do sprawdzenia ${pause.sprawdz.length} · bronione wynikiem ${pause.bronione}`);
+    log(`\n   ✓ Słów kluczowych: ${keywords.length} (aktywnych: ${aktywneKw.length}) · z metrykami 30 dni: ${dop30}`);
+    log(`   ✓ Kampanii z własnym celem (tROAS/tCPA): ${zCelem}/${Object.keys(celeKampanii).length}`);
+    log(`   ✓ Do wstrzymania: pewne ${pause.pewne.length} · do sprawdzenia ${pause.sprawdz.length} · bronione wynikiem ${pause.bronione}`);
 
     const html = buildReport({
-        accountName: account.name, dates, industry, isEcom, model, pause, targetRoas, targetCpa,
+        accountName: account.name, dates, industry: cfg.industry || '', isEcom, model, pause, targetRoas, targetCpa,
     });
 
+    mkdirSync(outputDir, { recursive: true });
     const dateStr = formatDate(new Date());
-    const outputPath = join(outputDir, `${dateStr}-slowa-kluczowe.html`);
-    writeFileSync(outputPath, html, 'utf8');
-    console.log(`\n✅ Raport zapisany: ${outputPath}`);
+    const raport = join(outputDir, `${dateStr}-slowa-kluczowe.html`);
+    writeFileSync(raport, html, 'utf8');
+    log(`\n✅ Raport zapisany: ${raport}`);
 
     // Klucze kryteriów — jedyne, czego nie da się odczytać z HTML, a bez czego konektor
     // nie zidentyfikuje słowa przy wstrzymywaniu.
-    const csvPath = join(outputDir, `${dateStr}-slowa-kluczowe-kandydaci.csv`);
-    writeFileSync(csvPath, buildCandidatesCsv(pause, isEcom), 'utf8');
-    console.log(`   Kandydaci (klucze kryteriów): ${csvPath}`);
+    const csv = join(outputDir, `${dateStr}-slowa-kluczowe-kandydaci.csv`);
+    writeFileSync(csv, buildCandidatesCsv(pause, isEcom), 'utf8');
+    log(`   Kandydaci (klucze kryteriów): ${csv}`);
 
-    if (args.open) {
+    const notacja = kw => kw.matchTypeRaw === 2 ? `[${kw.text}]` : kw.matchTypeRaw === 3 ? `"${kw.text}"` : kw.text;
+    const wpisZbiorczy = (kw, sygnaly) => ({
+        criterion: kw.key, slowo: notacja(kw), matchType: kw.matchType, campaign: kw.campaign, adGroup: kw.adGroup,
+        rok: kw.rok, d30: kw.d30, powod: sygnaly.map(s => s.opis).join(' · '),
+    });
+    return {
+        ...wynik, status: 'ok', isEcom, dates, raport, csv,
+        wszystkie: keywords.length, aktywne: aktywneKw.length,
+        sprawdz: pause.sprawdz.length, bronione: pause.bronione,
+        pewne: pause.pewne.map(({ kw, sygnaly }) => wpisZbiorczy(kw, sygnaly.filter(s => s.poziom === 'pewny'))),
+        doSprawdzenia: pause.sprawdz.map(({ kw, sygnaly }) => wpisZbiorczy(kw, sygnaly)),
+    };
+}
+
+// Cele i typ konta z `Konta Google Ads/<alias>/config.json`. Brak pliku albo błąd składni daje
+// pusty obiekt — config jest wygodą, nie warunkiem uruchomienia.
+function configKonta(key) {
+    return loadClientConfig(join(clientsDir(), String(key).toLowerCase()));
+}
+
+// ============================================================
+// TRYB: JEDNO KONTO
+// ============================================================
+
+async function jednoKonto() {
+    const accountsDir = args['accounts-dir'] || process.cwd();
+    const account = await ustalKonto(args.account, accountsDir);
+
+    // Folder klienta wg konwencji pakietu: Konta Google Ads/<alias>/Optymalizacja/…
+    // (stara nazwa `Klienci/` działa dalej — patrz clientsDir w gads-connector)
+    const outputDir = args.out
+        ? (isAbsolute(args.out) ? args.out : resolve(process.cwd(), args.out))
+        : join(clientsDir(), String(account.key).toLowerCase(), 'Optymalizacja');
+
+    console.log(`\n🔑 Przegląd słów kluczowych — ${account.name}`);
+    const log = (...a) => console.log(...a);
+    const dane = await pobierzDane(account, log);
+    const wynik = ocenKonto(account, dane, { cfg: configKonta(account.key), outputDir, log });
+
+    if (args.open && wynik.raport) {
         // execFileSync, nie execSync — ścieżka trafia jako argument, nie w łańcuch shellowy,
         // więc znaki specjalne (spacje, cudzysłowy) nie są interpretowane.
+        try { execFileSync('open', [wynik.raport]); } catch { /* nie-macOS albo brak GUI */ }
+    }
+}
+
+// ============================================================
+// TRYB: WSZYSTKIE KONTA (--all)
+// ============================================================
+
+const cleanId = v => (v ? String(v).replace(/\D/g, '') : '');
+
+// Lista kont: `--konta-json` albo rejestr. Konto menedżera (MCC) nie ma własnych słów
+// kluczowych. To samo ID podane dwa razy (np. klient z dwiema umowami) liczy się raz.
+function listaKont() {
+    let konta, pominiete = [];
+    if (args['konta-json']) {
+        const plik = JSON.parse(readFileSync(resolve(args['konta-json']), 'utf8'));
+        konta = (Array.isArray(plik) ? plik : plik.konta || []).map(a => ({
+            key: a.key, id: cleanId(a.id), name: a.name || a.key, currency: a.currency,
+            login_customer_id: cleanId(a.loginId || a.login_customer_id) || undefined,
+            timezone: a.timezone, config: a.config || null, raportyDir: a.raportyDir || null,
+        }));
+        if (!Array.isArray(plik)) pominiete.push(...(plik.pominiete || []));
+    } else {
+        konta = loadAccounts(args['accounts-dir'] || process.cwd())
+            .filter(a => a.type !== 'manager')
+            .map(a => ({ ...a, config: null, raportyDir: null }));
+        if (!konta.length) {
+            console.error('Nie znalazłem kont w .claude/accounts.json — uruchom skill z katalogu projektu (zob. ONBOARDING.md).');
+            process.exit(1);
+        }
+    }
+    const bezId = konta.filter(a => !a.id);
+    pominiete.push(...bezId.map(a => `${a.key} (brak ID)`));
+    const unikalne = [...new Map(konta.filter(a => a.id).map(a => [a.id, a])).values()];
+    return { konta: unikalne, pominiete };
+}
+
+async function wszystkieKonta() {
+    const { konta, pominiete } = listaKont();
+    console.log(`\n🔑 Przegląd słów kluczowych — wszystkie konta (${konta.length})\n`);
+
+    // Kilka kont naraz — API znosi to bez problemu, a 30 kont po kolei to kilka minut.
+    // Log konta zbierany i wypisywany w całości, żeby linie różnych kont się nie mieszały.
+    const ROWNOLEGLE = 4;
+    const wyniki = new Array(konta.length);
+    let nastepne = 0;
+    async function pracownik() {
+        while (nastepne < konta.length) {
+            const i = nastepne++;
+            const k = konta[i];
+            const linie = [];
+            const log = (...a) => linie.push(a.join(' '));
+            try {
+                if (!k.timezone) k.timezone = await getAccountTimezone(k.id, k.login_customer_id);
+                if (!k.name || !k.currency) {
+                    const [r] = await runRawQuery(k.id, 'SELECT customer.descriptive_name, customer.currency_code FROM customer', { loginCustomerId: k.login_customer_id });
+                    k.name ||= r?.['customer.descriptive_name'] || k.key;
+                    k.currency ||= r?.['customer.currency_code'];
+                }
+                const dane = await pobierzDane(k, log);
+                const outputDir = k.raportyDir || join(clientsDir(), String(k.key).toLowerCase(), 'Optymalizacja');
+                wyniki[i] = ocenKonto(k, dane, { cfg: k.config || configKonta(k.key), outputDir, log });
+            } catch (e) {
+                wyniki[i] = { key: k.key, name: k.name || k.key, currency: k.currency || 'PLN', status: 'blad', blad: e.message };
+            }
+            const w = wyniki[i];
+            const stan = w.status === 'ok' ? `pewne ${w.pewne.length} · do sprawdzenia ${w.sprawdz}`
+                : w.status === 'brak-slow' ? 'brak słów kluczowych' : `❌ ${w.blad}`;
+            console.log(`   ${String(i + 1).padStart(2)}/${konta.length} ${w.name}: ${stan}`);
+            if (args.verbose) console.log(linie.map(l => `      ${l}`).join('\n'));
+        }
+    }
+    await Promise.all(Array.from({ length: Math.min(ROWNOLEGLE, konta.length) }, pracownik));
+
+    const outputPath = args.out
+        ? (isAbsolute(args.out) ? args.out : resolve(process.cwd(), args.out))
+        : join(clientsDir(), '_raporty', `${formatDate(new Date())}-slowa-kluczowe.html`);
+    mkdirSync(dirname(outputPath), { recursive: true });
+    writeFileSync(outputPath, buildZbiorczy({ wyniki, pominiete, outputPath, cli: args['connector-cli'] || undefined }), 'utf8');
+
+    const pewne = wyniki.filter(w => w.status === 'ok').reduce((s, w) => s + w.pewne.length, 0);
+    const zPewnymi = wyniki.filter(w => w.pewne?.length).length;
+    const bledy = wyniki.filter(w => w.status === 'blad');
+    console.log(`\n   ✓ Pewne do wstrzymania: ${pewne} na ${zPewnymi} ${zPewnymi === 1 ? 'koncie' : 'kontach'}`
+        + `${bledy.length ? ` · błędy: ${bledy.map(b => b.name).join(', ')}` : ''}`);
+    if (pominiete.length) console.log(`   Pominięte: ${pominiete.join(', ')}`);
+    console.log(`\n✅ Raport zbiorczy: ${outputPath}`);
+
+    if (args.open) {
         try { execFileSync('open', [outputPath]); } catch { /* nie-macOS albo brak GUI */ }
     }
 }
 
-main().catch(err => {
+(args.all ? wszystkieKonta() : jednoKonto()).catch(err => {
     console.error('\n❌ Błąd:', err.message);
     process.exit(1);
 });

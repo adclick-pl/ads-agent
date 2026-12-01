@@ -560,6 +560,46 @@ export async function adsLinks({ property, profile } = {}) {
   }));
 }
 
+/** Every page of an Admin list call, concatenated. */
+async function listAll(url, key, profile) {
+  const out = [];
+  let pageToken;
+  do {
+    const q = new URLSearchParams({ pageSize: '200', ...(pageToken ? { pageToken } : {}) });
+    const resp = await call(`${url}?${q}`, { profile });
+    out.push(...(resp[key] || []));
+    pageToken = resp.nextPageToken;
+  } while (pageToken);
+  return out;
+}
+
+/**
+ * Event create + edit rules ("Utwórz zdarzenie" / "Zmień zdarzenie") per data stream.
+ * Events built from page_view by URL live here, so this is where they break when a
+ * site changes its URLs. Both lists exist only in v1alpha. Rules are returned as the
+ * API sends them; an empty list comes back as `{}`, hence the `|| []`.
+ */
+export async function eventRules({ property, profile } = {}) {
+  const { propertyId: id, profile: prof } = resolveTarget(property, profile);
+  const streams = await listAll(`${ADMIN}/properties/${id}/dataStreams`, 'dataStreams', prof);
+  return Promise.all(
+    streams.map(async (s) => {
+      const [createRules, editRules] = await Promise.all([
+        listAll(`${ADMIN_ALPHA}/${s.name}/eventCreateRules`, 'eventCreateRules', prof),
+        listAll(`${ADMIN_ALPHA}/${s.name}/eventEditRules`, 'eventEditRules', prof),
+      ]);
+      return {
+        stream: s.displayName,
+        streamId: s.name.split('/').pop(),
+        measurementId: s.webStreamData?.measurementId,
+        createRules,
+        // Edit rules run one after another; the order changes the result.
+        editRules: editRules.sort((a, b) => Number(a.processingOrder || 0) - Number(b.processingOrder || 0)),
+      };
+    })
+  );
+}
+
 export async function testConnection(profile) {
   const list = await properties(profile);
   return { ok: true, propertiesVisible: list.length, sample: list.slice(0, 5) };

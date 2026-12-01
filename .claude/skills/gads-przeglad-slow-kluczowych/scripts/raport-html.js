@@ -7,8 +7,10 @@
 
 import { fmt, fmtMoney, pct, fmtPeriod } from './format.js';
 import {
-    MAX_ROWS, KONTO, grupujPoKampanii, emptyMetrics,
+    MAX_ROWS, KONTO, grupujPoKampanii, emptyMetrics, isBrand,
 } from './analiza.js';
+
+export { isBrand };
 
 // ============================================================
 // CSS + MOTYW
@@ -18,7 +20,7 @@ import {
 // kontrast WCAG — przy ciemnych tłach stała +0,05 we wzorze na kontrast zjada różnicę
 // i każdy odcień wychodzi ~1,1:1, mimo że oko widzi je jako różne. Cel: Δ ≈ 5 L*
 // między sąsiednimi poziomami (bg → karta → nagłówek tabeli → sekcja → obramowanie).
-const PAGE_CSS = `
+export const PAGE_CSS = `
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
   :root, [data-theme="light"] {
@@ -171,7 +173,7 @@ const PAGE_CSS = `
   .limit-note { font-size: 0.8em; color: var(--text3); margin: 6px 0 12px; }
 `;
 
-function themeToggleScript(storageKey = 'przeglad-slow-kluczowych-theme') {
+export function themeToggleScript(storageKey = 'przeglad-slow-kluczowych-theme') {
     return `
 <script>
 function toggleTheme() {
@@ -198,19 +200,15 @@ export function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// Kampania brandowa rozpoznawana po nazwie.
-export function isBrand(campaign) {
-    return /brand/i.test(campaign);
-}
 
-function odmien(n, poj, mnogi, dopelniacz) {
+export function odmien(n, poj, mnogi, dopelniacz) {
     const setki = n % 100;
     if (n === 1) return poj;
     if (setki >= 12 && setki <= 14) return dopelniacz;
     return (n % 10 >= 2 && n % 10 <= 4) ? mnogi : dopelniacz;
 }
 
-function skalaBar(v, max) {
+export function skalaBar(v, max) {
     if (!max || max <= 0) return '';
     return `<span class="skala"><i style="width:${Math.min(100, v / max * 100).toFixed(1)}%"></i></span>`;
 }
@@ -220,11 +218,11 @@ function limitInfo(lista, sortLabel) {
     return `<div class="limit-note">Pokazano ${MAX_ROWS} z ${fmt(lista.length)} — pominięte mają niższy ${sortLabel}.</div>`;
 }
 
-function pusty(tekst) {
+export function pusty(tekst) {
     return `<div class="excl-empty">${tekst}</div>`;
 }
 
-function intro(tekst) {
+export function intro(tekst) {
     return `<div class="panel-intro">${tekst}</div>`;
 }
 
@@ -274,7 +272,7 @@ function metricHeaders(isEcom, prefix = '') {
             : `<th class="right">${prefix}Koszt konw.</th>`);
 }
 
-function panel(id, tytul, podtytul, tresc, otwarty = false) {
+export function panel(id, tytul, podtytul, tresc, otwarty = false) {
     return `<details class="camp-section"${otwarty ? ' open' : ''} id="${id}">
   <summary class="camp-header">
     <span class="camp-name">${tytul}</span>
@@ -288,7 +286,7 @@ function panel(id, tytul, podtytul, tresc, otwarty = false) {
 // PANELE
 // ============================================================
 
-function kpiBox(label, value, sub) {
+export function kpiBox(label, value, sub) {
     return `<div class="kpi"><div class="kpi-label">${label}</div>`
         + `<div class="kpi-value">${value}</div>${sub ? `<div class="kpi-prev">${sub}</div>` : ''}</div>`;
 }

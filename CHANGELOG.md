@@ -7,6 +7,35 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ---
 
+## 2026-11-30
+
+### Nowości
+
+- **Przegląd słów kluczowych na wszystkich kontach** (`gads-przeglad-slow-kluczowych`,
+  opcja `--all`). Jedno uruchomienie robi raport każdego konta z `.claude/accounts.json`
+  i do tego raport zbiorczy HTML w `Konta Google Ads/_raporty/`: dla każdego konta
+  z propozycjami tabela słów do wstrzymania z kosztem z roku i z 30 dni, powodem i gotowym
+  poleceniem do skopiowania, a na końcu największe pozycje „do sprawdzenia” ze wszystkich
+  kont. Opcja `--konta-json` pozwala
+  podać własną listę kont z celami i folderami raportów.
+
+### Zmiany
+
+- **Mniej fałszywych „pewnych” w przeglądzie słów kluczowych.** Słowo trafia do „pewnych”
+  dopiero przy co najmniej 20 kliknięciach w roku i nigdy z kampanii brandowej — takie
+  słowa zostają „do sprawdzenia”, a powód mówi dlaczego. Wcześniej słowo z kilkunastoma
+  drogimi kliknięciami bez konwersji potrafiło trafić do „pewnych”, choć tak mała próba
+  niczego nie dowodzi.
+
+- **Reguły zdarzeń w GA4** (`ga4-connector`, akcja `event-rules`). Pokazuje, jakie
+  zdarzenia GA4 tworzy albo zmienia regułami w strumieniu danych („Utwórz zdarzenie” /
+  „Zmień zdarzenie”) — po jednej tabeli na strumień, z warunkami w jednej linii, np.
+  `event_name = page_view AND page_location ~ /dziekujemy/`. Przydaje się, gdy kluczowe
+  zdarzenie przestało się liczyć po zmianie adresów na stronie: od razu widać, która
+  reguła przestała pasować. Tylko odczyt.
+
+---
+
 ## 2026-11-26
 
 ### Zmiany

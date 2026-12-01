@@ -1,8 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { enums } from 'google-ads-api';
 import { getCustomer, unpackError } from './client.js';
-import { getKeywordsByCriteria, getCampaignBasics, getCampaignBiddingInfo, getBudgetById, getCurrentFinalUrls, getSitelinkLinkDetails, sitelinkLinkLevel, getExistingSitelinks, getAdGroupsByCampaign, getExistingKeywords, getExistingRsa, getExistingCallouts, getExistingStructuredSnippets, getExistingCallAssets, callAssetIdentity, getExistingPriceAssets, getExistingPromotions, promotionIdentity, getAdGroupAdsByAdIds, getAdGroupsByIds, getExistingYoutubeAssets, getExistingDemandGenAds, getExistingDemandGenProductAds, getExistingListingGroups, getAssetGroupsByIds, getAssetGroupsByCampaign, getListingFilterTree, LISTING_FILTER_TYPE_NAME, getAdGroupTargetingCriteria, getCampaignChannelTypes, getDemandGenChannelControls, getCallToActionAssets, getConversionActions, getConversionGoals, getExistingCampaigns, getBudgetsByName, COPYABLE_CRITERION_TYPES } from './queries.js';
-import { checkBudgetChange, assertNotRemoval, validateFinalUrl, checkSitelinkTexts, checkKeywordText, checkAdGroupName, checkRsaTexts, checkCalloutText, checkStructuredSnippet, checkCallAsset, parseCallSchedule, normalizeCallReportingState, checkPriceOfferings, checkPromotion, checkDemandGenAdTexts, checkDemandGenChannels, planDemandGenChannelChange, DEMAND_GEN_LIMITS, adTextLength, checkConversionAction, checkCampaignSpec, checkPmaxSpec, checkListingFilterFlip, checkLabelExclusion, checkItemExclusion, planCustomAudienceUrls, planNegativeRemoval, planAudienceSegmentAdd, planAudienceSegmentRemove, planCampaignLanguages, ASSET_AUTOMATION_ALIASES, PMAX_ASSET_AUTOMATION, resolveAssetAutomationTypes, planAssetAutomation, checkCampaignTextAsset, CAMPAIGN_TEXT_ASSET_LIMITS, isIsoDate } from './safety.js';
+import { getKeywordsByCriteria, getCampaignBasics, getCampaignBiddingInfo, getBudgetById, getCurrentFinalUrls, getSitelinkLinkDetails, sitelinkLinkLevel, getExistingSitelinks, getAdGroupsByCampaign, getExistingKeywords, getExistingRsa, getExistingCallouts, getExistingStructuredSnippets, getExistingCallAssets, callAssetIdentity, getExistingPriceAssets, getExistingPromotions, promotionIdentity, getAdGroupAdsByAdIds, getAdGroupsByIds, getExistingYoutubeAssets, getExistingDemandGenAds, getExistingDemandGenProductAds, getExistingListingGroups, getAssetGroupsByIds, getAssetGroupsByCampaign, getListingFilterTree, LISTING_FILTER_TYPE_NAME, getAdGroupTargetingCriteria, getCampaignChannelTypes, getDemandGenChannelControls, getCallToActionAssets, getConversionActions, getConversionGoals, getExistingCampaigns, getBudgetsByName, COPYABLE_CRITERION_TYPES, runRawQuery } from './queries.js';
+import { checkBudgetChange, assertNotRemoval, validateFinalUrl, checkSitelinkTexts, checkKeywordText, checkAdGroupName, checkRsaTexts, checkCalloutText, checkStructuredSnippet, checkCallAsset, parseCallSchedule, normalizeCallReportingState, checkPriceOfferings, checkPromotion, PROMOTION_LIMITS, checkDemandGenAdTexts, checkDemandGenChannels, planDemandGenChannelChange, DEMAND_GEN_LIMITS, adTextLength, checkConversionAction, checkCampaignSpec, checkPmaxSpec, checkListingFilterFlip, checkLabelExclusion, checkItemExclusion, planCustomAudienceUrls, planNegativeRemoval, planAudienceSegmentAdd, planAudienceSegmentRemove, planCampaignLanguages, ASSET_AUTOMATION_ALIASES, PMAX_ASSET_AUTOMATION, resolveAssetAutomationTypes, planAssetAutomation, checkCampaignTextAsset, CAMPAIGN_TEXT_ASSET_LIMITS, isIsoDate } from './safety.js';
 
 /**
  * Entity metadata for Final URL updates. Maps our short entity key to the
@@ -3877,11 +3877,12 @@ export async function addPriceAssets(customerId, items, dryRun = false, loginCus
  * one decorates free listings and Shopping. An account that wants both needs both.
  *
  * **Idempotent:** reads the promotions already linked (ENABLED or PAUSED) and skips
- * a row whose target + discount already exists at that level, so re-running a CSV
+ * a row whose target + discount + code already exists at that level, so re-running a CSV
  * converges instead of stacking duplicates.
  *
- * Promotion assets are immutable, like callouts: to change one, add the replacement
- * and retire the old link with `pause-assets`.
+ * To change a promotion, add the replacement and retire the old link with
+ * `pause-assets` — that keeps each offer's statistics apart. Renaming just the code
+ * in place is the exception: `updatePromotionCode`.
  *
  * @param {string} customerId
  * @param {Array<{level: string, campaignId?: string, adGroupId?: string, adGroupName?: string,
@@ -3945,7 +3946,8 @@ export async function addPromotionAssets(customerId, items, dryRun = false, logi
     r.percentOff ? percentMicros(r.percentOff) : null,
     r.moneyAmountOff ? Math.round(r.moneyAmountOff * 1_000_000) : null,
     r.currency,
-    r.ordersOverAmount ? Math.round(r.ordersOverAmount * 1_000_000) : null);
+    r.ordersOverAmount ? Math.round(r.ordersOverAmount * 1_000_000) : null,
+    r.promotionCode);
   const keyOf = (r) => `${r.level}:${parentOf(r)}|${identityOf(r)}`;
 
   let existing = new Set();
@@ -3998,6 +4000,74 @@ export async function addPromotionAssets(customerId, items, dryRun = false, logi
     return { success: true, dryRun: false, entity: 'promotion', created: toCreate.length, skipped: skipped.length, chunks: responses.length, plan, resourceNames: mutatedResourceNames(responses) };
   } catch (error) {
     throw new Error(`Nie udało się dodać promocji: ${unpackError(error)}`);
+  }
+}
+
+/**
+ * Change ONLY the promotion code of existing PROMOTION assets, in place.
+ *
+ * The exception, not the default. Editing the asset keeps its links but carries the
+ * old code's statistics over under the new code, so the default for a new offer
+ * stays `add-promotion-assets` + `pause-assets` (history kept apart). Use this when
+ * the shop just renamed the code of a running offer and a separate history is not
+ * worth a second set of assets.
+ *
+ * The change applies everywhere the asset is linked. The simulation is validated
+ * by Google (`validate_only`).
+ *
+ * @param {string} customerId
+ * @param {Array<string>} assetIds - asset IDs (or `customers/X/assets/ID`)
+ * @param {string} promotionCode - the new code (max 15 characters)
+ * @param {boolean} [dryRun=false]
+ * @param {string} [loginCustomerId]
+ */
+export async function updatePromotionCode(customerId, assetIds, promotionCode, dryRun = false, loginCustomerId) {
+  const cleanCustomerId = String(customerId).replace(/-/g, '');
+  const ids = [...new Set((assetIds || []).map((a) => String(a).split('/').pop().replace(/[^0-9]/g, '')).filter(Boolean))];
+  if (ids.length === 0) throw new Error('Brak promocji do zmiany (pusta lista --assets).');
+  const code = String(promotionCode ?? '').trim();
+  if (!code) throw new Error('Brak nowego kodu (--promotion-code).');
+  if ([...code].length > PROMOTION_LIMITS.codeChars) throw new Error(`promotion_code ma ${[...code].length} znaków (limit ${PROMOTION_LIMITS.codeChars}): "${code}"`);
+
+  const rows = await runRawQuery(cleanCustomerId,
+    `SELECT asset.id, asset.type, asset.promotion_asset.promotion_target, asset.promotion_asset.promotion_code,
+            asset.promotion_asset.orders_over_amount.amount_micros
+     FROM asset WHERE asset.id IN (${ids.join(', ')})`,
+    { loginCustomerId });
+  const found = new Map(rows.map((r) => [String(r['asset.id']), r]));
+  const problems = [];
+  for (const id of ids) {
+    const r = found.get(id);
+    if (!r) { problems.push(`${id}: nie ma takiego zasobu na koncie`); continue; }
+    if (!r['asset.promotion_asset.promotion_target']) { problems.push(`${id}: to nie jest promocja`); continue; }
+    if (r['asset.promotion_asset.orders_over_amount.amount_micros']) problems.push(`${id}: promocja ma minimalną kwotę zamówienia — Google nie przyjmie jej razem z kodem.`);
+  }
+  if (problems.length) {
+    throw new Error(`🛑 Zablokowano — ${problems.length} problem(ów), nic nie zapisano:\n${problems.map((m) => `  • ${m}`).join('\n')}`);
+  }
+
+  const plan = ids.map((id) => {
+    const r = found.get(id);
+    return { assetId: id, promocja: r['asset.promotion_asset.promotion_target'], kod: `${r['asset.promotion_asset.promotion_code'] || '(brak)'} → ${code}` };
+  });
+  const mutations = ids.map((id) => ({
+    entity: 'Asset',
+    operation: 'update',
+    resource: { resource_name: `customers/${cleanCustomerId}/assets/${id}`, promotion_asset: { promotion_code: code } },
+  }));
+  const customer = getCustomer(cleanCustomerId, loginCustomerId);
+
+  console.log(`[Mutator] ${dryRun ? '[DRY-RUN] ' : ''}Zmiana kodu w ${ids.length} promocjach...`);
+  if (dryRun) {
+    const api = await validateWithApi(customer, chunk(mutations));
+    return { success: api.ok, dryRun: true, entity: 'promotion', count: ids.length, plan, apiValidation: api.ok ? 'OK' : api.error };
+  }
+  try {
+    const responses = [];
+    for (const part of chunk(mutations)) responses.push(await customer.mutateResources(part));
+    return { success: true, dryRun: false, entity: 'promotion', updated: ids.length, plan, resourceNames: mutatedResourceNames(responses) };
+  } catch (error) {
+    throw new Error(`Nie udało się zmienić kodu promocji: ${unpackError(error)}`);
   }
 }
 

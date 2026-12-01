@@ -1411,7 +1411,7 @@ export async function getExistingCallouts(customerId, opts = {}) {
 
 /**
  * PROMOTION assets already linked at account / campaign / ad-group level
- * (ENABLED or PAUSED). Identity is the promotion target PLUS the discount, because
+ * (ENABLED or PAUSED). Identity is the promotion target PLUS the discount (and code), because
  * one account legitimately runs the same target ("Todo el pedido") with different
  * discounts across markets — comparing on the target alone would skip a real
  * promotion as a duplicate.
@@ -1421,13 +1421,14 @@ export async function getExistingCallouts(customerId, opts = {}) {
  */
 export async function getExistingPromotions(customerId, opts = {}) {
   return getExistingAssetLinks(customerId, 'PROMOTION',
-    'asset.promotion_asset.promotion_target, asset.promotion_asset.percent_off, asset.promotion_asset.money_amount_off.amount_micros, asset.promotion_asset.money_amount_off.currency_code, asset.promotion_asset.orders_over_amount.amount_micros',
+    'asset.promotion_asset.promotion_target, asset.promotion_asset.percent_off, asset.promotion_asset.money_amount_off.amount_micros, asset.promotion_asset.money_amount_off.currency_code, asset.promotion_asset.orders_over_amount.amount_micros, asset.promotion_asset.promotion_code',
     (r) => promotionIdentity(
       r['asset.promotion_asset.promotion_target'],
       r['asset.promotion_asset.percent_off'],
       r['asset.promotion_asset.money_amount_off.amount_micros'],
       r['asset.promotion_asset.money_amount_off.currency_code'],
-      r['asset.promotion_asset.orders_over_amount.amount_micros']),
+      r['asset.promotion_asset.orders_over_amount.amount_micros'],
+      r['asset.promotion_asset.promotion_code']),
     opts);
 }
 
@@ -1436,7 +1437,7 @@ export async function getExistingPromotions(customerId, opts = {}) {
  * the idempotency check, so the CSV row and the API row have to agree here or a
  * re-run creates a duplicate.
  */
-export function promotionIdentity(target, percentMicros, moneyMicros, currency, ordersOverMicros) {
+export function promotionIdentity(target, percentMicros, moneyMicros, currency, ordersOverMicros, promotionCode) {
   const t = String(target ?? '').trim().toLowerCase();
   const pct = percentMicros ? `p${Number(percentMicros)}` : '';
   const money = moneyMicros ? `m${Number(moneyMicros)}${String(currency ?? '').toUpperCase()}` : '';
@@ -1444,7 +1445,10 @@ export function promotionIdentity(target, percentMicros, moneyMicros, currency, 
   // "7 € off 69 €" are different promotions, and leaving it out of the identity
   // made a raised threshold look like a duplicate and get skipped.
   const min = ordersOverMicros ? `o${Number(ordersOverMicros)}` : '';
-  return `${t}|${pct}${money}${min}`;
+  // The code is part of the offer too: a shop rolls the same discount into the next
+  // campaign under a new code, and ignoring it skipped the replacement as a duplicate.
+  const code = promotionCode ? `k${String(promotionCode).trim().toUpperCase()}` : '';
+  return `${t}|${pct}${money}${min}${code}`;
 }
 
 export function sitelinkLinkLevel(rn) {

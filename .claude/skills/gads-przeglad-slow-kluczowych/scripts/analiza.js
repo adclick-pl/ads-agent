@@ -17,6 +17,11 @@ import { fmt, fmtMoney, CHANNEL_MAP } from './format.js';
 export const MAX_ROWS = 100;
 // Poniżej tylu kliknięć w 30 dniach sygnał 30-dniowy jest zbyt cienki na decyzję.
 export const MIN_KLIKNIEC_30 = 5;
+// „Pewny" wymaga tylu kliknięć w roku. Poniżej zero konwersji jest zbyt częste z samego
+// przypadku: przy drogim kliknięciu słowo z kilkunastoma kliknięciami potrafi przekroczyć
+// 3× koszt konwersji kampanii, choć przy typowym współczynniku konwersji brak sprzedaży
+// w takiej próbce niczego nie dowodzi. Takie słowo zostaje „do sprawdzenia".
+export const MIN_KLIKNIEC_ROK = 20;
 // Klucz pseudo-kampanii trzymającej agregat całego konta (fallback benchmarków).
 export const KONTO = '(całe konto)';
 
@@ -27,6 +32,11 @@ export const KONTO = '(całe konto)';
 // Wartość konwersji zostaje nietknięta: to realny przychód i jego sumy mają się zgadzać
 // z interfejsem Google Ads.
 export const PROG_KONWERSJI = 0.1;
+
+// Kampania brandowa rozpoznawana po nazwie.
+export function isBrand(campaign) {
+    return /brand/i.test(campaign || '');
+}
 
 // Numeryczne enumy z API (Google Ads zwraca liczby, nie stringi).
 export const MATCH_TYPE = { 2: 'Ścisłe', 3: 'Do wyrażenia', 4: 'Przybliżone' };
@@ -366,6 +376,14 @@ export function buildPauseModel(keywords, avg30, avgRok, cele, isEcom, celeKampa
         // Obrona jest FILTREM, nie sekcją raportu. Licznik zostaje w logu, żeby widać
         // było, ile słów mechanizm wyciął.
         if (obrona) { bronione++; return; }
+        // Pewność wymaga próby i nie dotyczy brandu: przy kilkunastu kliknięciach brak
+        // konwersji bywa przypadkiem, a wstrzymanie słowa brandowego to decyzja
+        // strategiczna, nie wniosek z liczb. Sygnał zostaje, zmienia się tylko jego poziom.
+        const blokada = isBrand(kw.campaign) ? 'kampania brandowa'
+            : kw.rok.clicks < MIN_KLIKNIEC_ROK ? `za mała próba: ${fmt(kw.rok.clicks)} kl. w roku (< ${MIN_KLIKNIEC_ROK})` : null;
+        if (blokada) sygnaly.forEach(s => {
+            if (s.poziom === 'pewny') { s.poziom = 'sprawdz'; s.opis += ` — ${blokada}`; }
+        });
         const wpis = { kw, bench, sygnaly };
         if (sygnaly.some(s => s.poziom === 'pewny')) pewne.push(wpis); else sprawdz.push(wpis);
     });

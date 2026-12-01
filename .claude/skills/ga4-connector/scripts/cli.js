@@ -181,14 +181,14 @@ function writeCsv(rows, file) {
   console.log(`Zapisano ${rows.length} wierszy → ${file}`);
 }
 
-function table(rows, limit = showRows) {
+function table(rows, limit = showRows, maxWidth = 60) {
   if (!rows.length) return '(brak wierszy)';
   const cols = Object.keys(rows[0]);
   const shown = rows.slice(0, limit);
   const fmt = (v) => {
     if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(2);
     const s = v === null || v === undefined ? '' : String(v);
-    return s.length > 60 ? s.slice(0, 57) + '...' : s;
+    return s.length > maxWidth ? s.slice(0, maxWidth - 3) + '...' : s;
   };
   const widths = cols.map((c) => Math.max(c.length, ...shown.map((r) => fmt(r[c]).length)));
   const numeric = cols.map((c) => shown.every((r) => typeof r[c] === 'number'));
@@ -216,6 +216,12 @@ function emit(result, rowsKey = 'rows') {
   }
   if (asJson) {
     console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  // Several tables, one per group (e.g. per data stream). Printed in full — a
+  // regex cut at 60 characters is a different regex.
+  if (Array.isArray(result?.sections)) {
+    for (const s of result.sections) console.log(`\n${s.title}\n${table(s.rows, Infinity, Infinity)}`);
     return;
   }
   if (!Array.isArray(rows)) {
@@ -373,6 +379,66 @@ async function diagnose() {
   };
 }
 
+// Event rules: GA4 comparison enums → short operators, so a rule reads in one line:
+// `event_name = page_view AND page_location ~ /dziekujemy/`.
+const OPERATORY = {
+  EQUALS: '=',
+  CONTAINS: 'zawiera',
+  STARTS_WITH: 'zaczyna się od',
+  ENDS_WITH: 'kończy się na',
+  GREATER_THAN: '>',
+  GREATER_THAN_OR_EQUAL: '>=',
+  LESS_THAN: '<',
+  LESS_THAN_OR_EQUAL: '<=',
+  REGULAR_EXPRESSION: '~',
+};
+
+function warunek(c) {
+  const typ = c.comparisonType || '';
+  const bezWielkosci = typ.endsWith('_CASE_INSENSITIVE');
+  const bazowy = typ.replace(/_CASE_INSENSITIVE$/, '');
+  const op = OPERATORY[bazowy] || typ;
+  // Regex gets the familiar /…/i; the other operators mark case-insensitivity with (i).
+  const tekst =
+    bazowy === 'REGULAR_EXPRESSION'
+      ? `${c.field} ~ /${c.value}/${bezWielkosci ? 'i' : ''}`
+      : `${c.field} ${op}${bezWielkosci ? '(i)' : ''} ${c.value}`;
+  return c.negated ? `NOT (${tekst})` : tekst;
+}
+
+const warunki = (lista = []) => lista.map(warunek).join(' AND ');
+const zmiany = (lista = []) => lista.map((m) => `${m.parameter} := ${m.parameterValue}`).join('; ');
+
+function edytowane(r) {
+  const zrodlo = (r.eventConditions || []).find(
+    (c) => c.field === 'event_name' && c.comparisonType === 'EQUALS' && !c.negated
+  )?.value;
+  const nowa = (r.parameterMutations || []).find((m) => m.parameter === 'event_name')?.parameterValue;
+  return `${zrodlo || '*'}${nowa ? ` → ${nowa}` : ''}${r.displayName ? ` („${r.displayName}”)` : ''}`;
+}
+
+/** One stream's rules as table rows: create rules first, then edit rules in processing order. */
+function wierszeRegul(s) {
+  return [
+    ...s.createRules.map((r) => ({
+      typ: 'utworzenie',
+      zdarzenie: r.destinationEvent,
+      warunki: warunki(r.eventConditions),
+      'zmiany parametrów': zmiany(r.parameterMutations),
+      'kopiuje parametry': r.sourceCopyParameters ? 'tak' : 'nie',
+    })),
+    ...s.editRules.map((r) => ({
+      typ: 'edycja',
+      // An edit rule has no target event — it changes the events its conditions match.
+      // Show that event (`*` when the conditions don't pin one), a rename, and the rule's name.
+      zdarzenie: edytowane(r),
+      warunki: warunki(r.eventConditions),
+      'zmiany parametrów': zmiany(r.parameterMutations),
+      'kopiuje parametry': '',
+    })),
+  ];
+}
+
 const ACTIONS = {
   'test-connection': async () => ga4.testConnection(profileArg()),
   properties: async () => ga4.properties(profileArg()),
@@ -421,6 +487,18 @@ const ACTIONS = {
   'custom-dimensions': async () => ga4.customDimensions({ property: propertyArg(), profile: profileArg() }),
   attribution: async () => ga4.attribution({ property: propertyArg(), profile: profileArg() }),
   'ads-links': async () => ga4.adsLinks({ property: propertyArg(), profile: profileArg() }),
+  'event-rules': async () => {
+    const streams = await ga4.eventRules({ property: propertyArg(), profile: profileArg() });
+    if (asJson) return streams;
+    return {
+      // Flat rows for --output=CSV; sections for the terminal (one table per stream).
+      rows: streams.flatMap((s) => wierszeRegul(s).map((r) => ({ strumien: s.stream, ...r }))),
+      sections: streams.map((s) => ({
+        title: `Strumień „${s.stream}” (${s.measurementId || s.streamId}) — reguły: ${s.createRules.length + s.editRules.length}`,
+        rows: wierszeRegul(s),
+      })),
+    };
+  },
   diagnose,
 
   // The connector's only write. Run it ONLY after the user has confirmed the
@@ -530,6 +608,7 @@ KONFIGURACJA USŁUGI (Admin API, też tylko odczyt)
   custom-dimensions   wymiary niestandardowe
   attribution         model atrybucji i okna konwersji
   ads-links           czy usługa jest połączona z Google Ads
+  event-rules         reguły „utwórz/zmień zdarzenie” w strumieniach (np. zdarzenia z page_view po URL)
   metadata            wszystkie dostępne wymiary/metryki (--only=, --custom)
 
 DIAGNOSTYKA
