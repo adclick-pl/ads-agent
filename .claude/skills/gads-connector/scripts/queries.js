@@ -616,33 +616,85 @@ export async function getBudgets(customerId, opts = {}) {
   return runRawQuery(customerId, query, { loginCustomerId: opts.loginCustomerId });
 }
 
+// ---------------------------------------------------------------------------
+// Change history (change_event)
+// ---------------------------------------------------------------------------
+
+// Campaign bidding scheme is a oneof: exactly one of these keys is set.
+// Key uppercased = BiddingStrategyType name (bidding_strategy = portfolio).
+const BIDDING_SCHEME_KEYS = [
+  'bidding_strategy', 'commission', 'manual_cpa', 'manual_cpc', 'manual_cpm', 'manual_cpv',
+  'maximize_conversions', 'maximize_conversion_value', 'target_cpa', 'target_impression_share',
+  'target_roas', 'target_spend', 'percent_cpc', 'target_cpm', 'fixed_cpm', 'target_cpv',
+];
+// A scheme with no parameters set (e.g. Maximize conversions without a target) is an
+// empty object, which the API response omits — that side of the change looks empty.
+export const NO_PARAMS = 'NO_PARAMS';
+const NO_PARAMS_LABEL = 'strategy without parameters (MAXIMIZE_CONVERSIONS / MAXIMIZE_CONVERSION_VALUE without target, or TARGET_SPEND)';
+const NO_PARAMS_TYPES = new Set(['MAXIMIZE_CONVERSIONS', 'MAXIMIZE_CONVERSION_VALUE', 'TARGET_SPEND']);
+
+// Where a status change keeps `status`, by resource type. AD has no status of its
+// own — an ad's status lives on AD_GROUP_AD.
+const STATUS_RESOURCE = { CAMPAIGN: 'campaign', AD_GROUP: 'ad_group', AD_GROUP_AD: 'ad_group_ad' };
+const STATUS_ENUM = { CAMPAIGN: 'CampaignStatus', AD_GROUP: 'AdGroupStatus', AD_GROUP_AD: 'AdGroupAdStatus' };
+
+function biddingSchemeOf(campaign) {
+  const key = BIDDING_SCHEME_KEYS.find((k) => campaign?.[k] !== undefined);
+  if (!key) return NO_PARAMS;
+  return key === 'bidding_strategy' ? 'PORTFOLIO' : key.toUpperCase();
+}
+
 /**
- * Account change history (change_event): who changed what, when.
+ * Bidding strategy switch on a campaign update, or null. A switch shows up in
+ * changed_fields only as the old scheme's field (leaving Manual CPC reads as
+ * `manual_cpc.enhanced_cpc_enabled`), so the scheme set on each side decides.
+ * A real eCPC toggle keeps manual_cpc on both sides; adding or removing the
+ * optional target (tCPA, tROAS, CPC cap) empties one side without a switch.
+ */
+function biddingSwitch(e, paths, resourceType, operation) {
+  if (resourceType !== 'CAMPAIGN' || operation !== 'UPDATE') return null;
+  if (!paths.some((p) => BIDDING_SCHEME_KEYS.includes(p.split('.')[0]))) return null;
+  const oldB = biddingSchemeOf(e.old_resource?.campaign);
+  const newB = biddingSchemeOf(e.new_resource?.campaign);
+  const targetOnly = (a, b) => a === NO_PARAMS && NO_PARAMS_TYPES.has(b);
+  if (oldB === newB || targetOnly(oldB, newB) || targetOnly(newB, oldB)) return null;
+  return { old: oldB, new: newB };
+}
+
+/**
+ * Account change events (change_event), decoded and enriched. The one place that
+ * interprets change_event: `getChangeHistory` (CLI) and the monitoring archive in
+ * Adsagent Pro both build on it.
  *
- * Handles the two traps a raw GAQL pull of change_event walks into:
- *  1. Enums arrive as numbers — decoded here via the library's `enums`
- *     (no hand-maintained maps that can drift).
- *  2. Criterion changes carry no keyword text — it is resolved with a second
- *     lookup that depends on the level: ad_group_criterion (group) vs
- *     campaign_criterion (campaign-level negatives).
+ * Handles the traps a raw GAQL pull of change_event walks into:
+ *  1. Enums arrive as numbers — names decoded via the library's `enums`.
+ *  2. Criterion changes carry no keyword text — resolved with a lookup that depends
+ *     on the level: ad_group_criterion (group) vs campaign_criterion (campaign).
+ *  3. Bidding strategy switches masquerade as field edits — see `biddingSwitch`.
+ *     An empty new side is filled from the campaign's current strategy when it is
+ *     the campaign's last switch in the window.
+ *  4. Status sits on a different resource per type — see `STATUS_RESOURCE`.
  *
- * NOTE: the API keeps change_event for the last 30 days only; `days` is
- * capped at 29. change_event queries require LIMIT (max 10000).
+ * NOTE: the API keeps change_event for the last 30 days only; `days` is capped at
+ * 29. change_event queries require LIMIT (max 10000).
  *
  * @param {string} customerId - 10-digit customer ID
- * @param {number} [days=14] - lookback window (capped at 29)
- * @param {{loginCustomerId?: string, timezone?: string, user?: string}} [opts]
- *   opts.user - filter by user email(s), comma-separated
- * @returns {Promise<Array<object>>} Flat rows: datetime, date, user, operation,
- *   resourceType, campaign, keyword, matchType, negative, level, changedFields,
- *   oldBudget, newBudget, oldStatus, newStatus, detail
+ * @param {{days?: number, loginCustomerId?: string, timezone?: string, user?: string}} [opts]
+ *   opts.days - lookback window (default 14, capped at 29); opts.user - filter by
+ *   user email(s), comma-separated
+ * @returns {Promise<Array<object>>} Events, oldest first: ts, date, resourceName,
+ *   resourceType / resourceTypeCode, operation / operationCode, campaign (name),
+ *   campaignResource, user, paths, level ('ad_group' | 'campaign' for criteria),
+ *   criterion {text, match, negative, status} (codes), oldBudgetMicros /
+ *   newBudgetMicros, oldStatus / newStatus (codes; present on status changes),
+ *   oldBidding / newBidding (BiddingStrategyType name or NO_PARAMS)
  */
-export async function getChangeHistory(customerId, days = 14, opts = {}) {
+export async function getChangeEvents(customerId, opts = {}) {
   const RT = enums.ChangeEventResourceType;
   const OP = enums.ResourceChangeOperation;
-  const MT = enums.KeywordMatchType;
+  const BS = enums.BiddingStrategyType;
 
-  const effectiveDays = Math.min(days, 29);
+  const effectiveDays = Math.min(opts.days ?? 14, 29);
   const { start, end } = calculateDateRange(effectiveDays, opts.timezone);
   const customer = getCustomer(customerId, opts.loginCustomerId);
 
@@ -672,80 +724,159 @@ export async function getChangeHistory(customerId, days = 14, opts = {}) {
       LIMIT 10000
     `);
   } catch (error) {
-    throw new Error(unpackError(error));
+    const err = new Error(unpackError(error));
+    err.errors = error?.errors; // callers read error codes (e.g. CUSTOMER_NOT_ENABLED)
+    throw err;
   }
+  rows = rows.filter((r) => r.change_event?.change_date_time
+    && !r.change_event.change_date_time.startsWith('0001-01-01'));
 
-  // Batch lookups: campaign names + criterion texts (level decides the resource).
+  // Batch lookups: campaign names + current strategy, criterion texts (level decides the resource).
   const uniq = (arr) => [...new Set(arr.filter(Boolean))];
-  const campaignNames = uniq(rows.map((r) => r.change_event?.campaign));
-  const groupCriteria = uniq(rows
-    .filter((r) => r.change_event?.change_resource_type === RT.AD_GROUP_CRITERION)
-    .map((r) => r.change_event?.change_resource_name));
-  const campCriteria = uniq(rows
-    .filter((r) => r.change_event?.change_resource_type === RT.CAMPAIGN_CRITERION)
-    .map((r) => r.change_event?.change_resource_name));
+  const inClause = (names) => names.map((n) => `'${n}'`).join(', ');
+  const ofType = (t) => uniq(rows
+    .filter((r) => r.change_event.change_resource_type === t)
+    .map((r) => r.change_event.change_resource_name));
 
   const lookup = async (resource, names) => {
     if (names.length === 0) return {};
-    const inClause = names.map((n) => `'${n}'`).join(', ');
     const map = {};
     try {
       const res = await customer.query(`
         SELECT ${resource}.resource_name, ${resource}.keyword.text,
-               ${resource}.keyword.match_type, ${resource}.negative
+               ${resource}.keyword.match_type, ${resource}.negative, ${resource}.status
         FROM ${resource}
-        WHERE ${resource}.resource_name IN (${inClause})
+        WHERE ${resource}.resource_name IN (${inClause(names)})
       `);
       for (const r of res) {
         const c = r[resource];
-        map[c.resource_name] = { text: c.keyword?.text, match: c.keyword?.match_type, negative: c.negative };
+        map[c.resource_name] = { text: c.keyword?.text, match: c.keyword?.match_type, negative: c.negative, status: c.status };
       }
     } catch { /* removed resources simply stay unresolved */ }
     return map;
   };
 
+  const campaignNames = uniq(rows.map((r) => r.change_event.campaign));
+  const campBidding = {};
   const [campMap, kwMap, ccMap] = await Promise.all([
     (async () => {
       if (campaignNames.length === 0) return {};
       const map = {};
       try {
         const res = await customer.query(`
-          SELECT campaign.resource_name, campaign.name FROM campaign
-          WHERE campaign.resource_name IN (${campaignNames.map((n) => `'${n}'`).join(', ')})
+          SELECT campaign.resource_name, campaign.name, campaign.bidding_strategy_type FROM campaign
+          WHERE campaign.resource_name IN (${inClause(campaignNames)})
         `);
-        for (const r of res) map[r.campaign.resource_name] = r.campaign.name;
+        for (const r of res) {
+          map[r.campaign.resource_name] = r.campaign.name;
+          const t = r.campaign.bidding_strategy_type;
+          campBidding[r.campaign.resource_name] = typeof t === 'number' ? BS[t] : t;
+        }
       } catch { /* deleted campaigns keep their resource name */ }
       return map;
     })(),
-    lookup('ad_group_criterion', groupCriteria),
-    lookup('campaign_criterion', campCriteria),
+    lookup('ad_group_criterion', ofType(RT.AD_GROUP_CRITERION)),
+    lookup('campaign_criterion', ofType(RT.CAMPAIGN_CRITERION)),
   ]);
 
-  return rows.map((r) => {
+  const events = rows.map((r) => {
     const e = r.change_event;
     const paths = Array.isArray(e.changed_fields?.paths) ? e.changed_fields.paths : [];
-    const out = {
-      datetime: e.change_date_time || '',
-      date: (e.change_date_time || '').substring(0, 10),
-      user: e.user_email || null,
-      operation: OP[e.resource_change_operation] || String(e.resource_change_operation),
-      resourceType: RT[e.change_resource_type] || String(e.change_resource_type),
+    const resourceType = RT[e.change_resource_type] || String(e.change_resource_type);
+    const operation = OP[e.resource_change_operation] || String(e.resource_change_operation);
+    const ev = {
+      ts: e.change_date_time,
+      date: e.change_date_time.substring(0, 10),
+      resourceName: e.change_resource_name,
+      resourceType,
+      resourceTypeCode: e.change_resource_type,
+      operation,
+      operationCode: e.resource_change_operation,
       campaign: campMap[e.campaign] || e.campaign || '',
+      campaignResource: e.campaign || null,
+      user: e.user_email || null,
+      paths,
+      level: null,
+      criterion: null,
+    };
+
+    if (resourceType === 'AD_GROUP_CRITERION' || resourceType === 'CAMPAIGN_CRITERION') {
+      const isCamp = resourceType === 'CAMPAIGN_CRITERION';
+      ev.level = isCamp ? 'campaign' : 'ad_group';
+      const c = (isCamp ? ccMap : kwMap)[e.change_resource_name];
+      if (c && c.text != null) ev.criterion = c;
+    }
+
+    if (resourceType === 'CAMPAIGN_BUDGET') {
+      const o = e.old_resource?.campaign_budget?.amount_micros;
+      const n = e.new_resource?.campaign_budget?.amount_micros;
+      if (o != null) ev.oldBudgetMicros = Number(o);
+      if (n != null) ev.newBudgetMicros = Number(n);
+    }
+
+    const statusRes = STATUS_RESOURCE[resourceType];
+    if (statusRes && paths.includes('status')) {
+      ev.oldStatus = e.old_resource?.[statusRes]?.status ?? null;
+      ev.newStatus = e.new_resource?.[statusRes]?.status ?? null;
+    }
+
+    const bid = biddingSwitch(e, paths, resourceType, operation);
+    if (bid) {
+      ev.oldBidding = bid.old;
+      ev.newBidding = bid.new;
+    }
+    return ev;
+  });
+
+  // Last switch per campaign: an empty new side is the strategy the campaign runs now.
+  const seen = new Set();
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (!ev.oldBidding || seen.has(ev.campaignResource)) continue;
+    seen.add(ev.campaignResource);
+    const now = campBidding[ev.campaignResource];
+    if (ev.newBidding === NO_PARAMS && NO_PARAMS_TYPES.has(now)) ev.newBidding = now;
+  }
+  return events;
+}
+
+/**
+ * Account change history (change_event) as flat rows for the CLI: who changed
+ * what, when. Interpretation lives in `getChangeEvents`; this only shapes rows
+ * and writes the one-line `detail`.
+ *
+ * @param {string} customerId - 10-digit customer ID
+ * @param {number} [days=14] - lookback window (capped at 29)
+ * @param {{loginCustomerId?: string, timezone?: string, user?: string}} [opts]
+ *   opts.user - filter by user email(s), comma-separated
+ * @returns {Promise<Array<object>>} Flat rows: datetime, date, user, operation,
+ *   resourceType, campaign, keyword, matchType, negative, level, changedFields,
+ *   oldBudget, newBudget, oldStatus, newStatus, oldBidding, newBidding, detail
+ */
+export async function getChangeHistory(customerId, days = 14, opts = {}) {
+  const MT = enums.KeywordMatchType;
+  const events = await getChangeEvents(customerId, { ...opts, days });
+  const biddingLabel = (b) => (b === NO_PARAMS ? NO_PARAMS_LABEL : b);
+
+  return events.map((ev) => {
+    const out = {
+      datetime: ev.ts,
+      date: ev.date,
+      user: ev.user,
+      operation: ev.operation,
+      resourceType: ev.resourceType,
+      campaign: ev.campaign,
       keyword: null,
       matchType: null,
       negative: null,
-      level: null,
-      changedFields: paths.join('; '),
+      level: ev.level,
+      changedFields: ev.paths.join('; '),
       detail: '',
     };
 
-    // Criterion text (group vs campaign level)
-    const isGroupCrit = e.change_resource_type === RT.AD_GROUP_CRITERION;
-    const isCampCrit = e.change_resource_type === RT.CAMPAIGN_CRITERION;
-    if (isGroupCrit || isCampCrit) {
-      out.level = isCampCrit ? 'campaign' : 'ad_group';
-      const c = (isCampCrit ? ccMap : kwMap)[e.change_resource_name];
-      if (c && c.text != null) {
+    if (ev.level) {
+      const c = ev.criterion;
+      if (c) {
         out.keyword = c.text;
         out.matchType = MT[c.match] || null;
         out.negative = c.negative ?? null;
@@ -755,21 +886,23 @@ export async function getChangeHistory(customerId, days = 14, opts = {}) {
       }
     }
 
-    // Budget amounts
-    if (e.change_resource_type === RT.CAMPAIGN_BUDGET) {
-      const o = e.old_resource?.campaign_budget?.amount_micros;
-      const n = e.new_resource?.campaign_budget?.amount_micros;
-      if (o != null) out.oldBudget = Number(o) / 1_000_000;
-      if (n != null) out.newBudget = Number(n) / 1_000_000;
+    if (ev.resourceType === 'CAMPAIGN_BUDGET') {
+      if (ev.oldBudgetMicros != null) out.oldBudget = ev.oldBudgetMicros / 1_000_000;
+      if (ev.newBudgetMicros != null) out.newBudget = ev.newBudgetMicros / 1_000_000;
       out.detail = `budget: ${out.oldBudget ?? '?'} → ${out.newBudget ?? '?'}`;
     }
 
-    // Campaign status flips
-    if (e.change_resource_type === RT.CAMPAIGN && paths.includes('status')) {
-      const CS = enums.CampaignStatus;
-      out.oldStatus = CS[e.old_resource?.campaign?.status] || null;
-      out.newStatus = CS[e.new_resource?.campaign?.status] || null;
+    if ('oldStatus' in ev) {
+      const S = enums[STATUS_ENUM[ev.resourceType]];
+      out.oldStatus = S[ev.oldStatus] || null;
+      out.newStatus = S[ev.newStatus] || null;
       out.detail = `status: ${out.oldStatus ?? '?'} → ${out.newStatus ?? '?'}`;
+    }
+
+    if (ev.oldBidding) {
+      out.oldBidding = ev.oldBidding;
+      out.newBidding = ev.newBidding;
+      out.detail = `bidding strategy: ${biddingLabel(ev.oldBidding)} → ${biddingLabel(ev.newBidding)}`;
     }
 
     if (!out.detail) out.detail = out.changedFields;

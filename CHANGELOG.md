@@ -7,6 +7,27 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ---
 
+## 2026-12-01
+
+### Poprawki
+
+- **Zmiana strategii ustalania stawek nie udaje już zmiany eCPC** (`gads-connector`,
+  `--action=get-change-history`). Przejście np. z ręcznego CPC na Maksymalizację konwersji
+  i z powrotem Google zapisuje w historii zmian tylko jako pole
+  `manual_cpc.enhanced_cpc_enabled`, więc wyglądało jak włączenie eCPC. Teraz taki wpis
+  ma opis `bidding strategy: MANUAL_CPC → …` i pola `oldBidding` / `newBidding`.
+  Strategię bez parametrów (Maksymalizacja konwersji bez docelowego CPA, Maksymalizacja
+  wartości konwersji bez docelowego ROAS, Maksymalizacja kliknięć) Google zapisuje bez
+  nazwy — wtedy konektor bierze ją z obecnego ustawienia kampanii, a gdy kampania już
+  na niej nie jest, podaje „strategia bez parametrów”. Samo dodanie lub usunięcie
+  docelowego CPA/ROAS nie jest liczone jako zmiana strategii.
+- **Historia zmian pokazuje stary i nowy status grup reklam i reklam** (`gads-connector`,
+  `--action=get-change-history`). Wcześniej tylko kampanie miały opis
+  `status: ENABLED → PAUSED`; wstrzymanie grupy reklam albo reklamy było widać tylko jako
+  pole `status`.
+
+---
+
 ## 2026-11-30
 
 ### Nowości
