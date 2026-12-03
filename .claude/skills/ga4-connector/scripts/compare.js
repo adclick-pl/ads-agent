@@ -67,14 +67,25 @@ export function parseCompareRange(spec) {
 }
 
 /**
+ * Daty względne GA4 (`today`, `yesterday`, `NdaysAgo`) → YYYY-MM-DD, licząc od dziś.
+ * Domyślny zakres konektora to `30daysAgo`..`yesterday`, więc bez tego liczba dni wychodzi 0.
+ */
+function absoluteDate(d, today = new Date()) {
+  const m = /^(\d+)daysAgo$/.exec(d);
+  const back = d === 'today' ? 0 : d === 'yesterday' ? 1 : m ? Number(m[1]) : null;
+  if (back === null) return d;
+  return new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() - back)).toISOString().slice(0, 10);
+}
+
+/**
  * Liczba dni w zakresie, włącznie z oboma końcami.
- * @param {string} startDate - YYYY-MM-DD
- * @param {string} endDate - YYYY-MM-DD
+ * @param {string} startDate - YYYY-MM-DD albo data względna GA4
+ * @param {string} endDate - YYYY-MM-DD albo data względna GA4
  * @returns {number}
  */
 export function daysInRange(startDate, endDate) {
-  const a = Date.parse(`${startDate}T00:00:00Z`);
-  const b = Date.parse(`${endDate}T00:00:00Z`);
+  const a = Date.parse(`${absoluteDate(startDate)}T00:00:00Z`);
+  const b = Date.parse(`${absoluteDate(endDate)}T00:00:00Z`);
   if (Number.isNaN(a) || Number.isNaN(b)) return 0;
   return Math.round((b - a) / 86400000) + 1;
 }

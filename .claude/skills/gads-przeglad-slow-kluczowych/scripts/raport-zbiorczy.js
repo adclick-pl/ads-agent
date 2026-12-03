@@ -15,13 +15,14 @@ import { relative, dirname, sep } from 'path';
 
 import { fmt, fmtMoney, fmtPeriod, setCurrency } from './format.js';
 import { esc, odmien } from './raport-html.js';
+import { motywDomyslny, motywHead, przyciskMotywu, motywSkrypt } from './motyw.js';
 
 // Ile pozycji „do sprawdzenia" pokazujemy zbiorczo (wg kosztu rocznego, ze wszystkich kont).
 const TOP_SPRAWDZ = 25;
 
 const CSS = `
 :root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#e3e3e3;--card:#f7f7f8;--red:#b91c1c;--accent:#1d4ed8}
-@media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--muted:#aaa;--line:#333;--card:#1b1b1d;--red:#f87171;--accent:#60a5fa}}
+[data-theme="dark"]{--bg:#111;--fg:#eee;--muted:#aaa;--line:#333;--card:#1b1b1d;--red:#f87171;--accent:#60a5fa}
 body{font-family:-apple-system,system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px 16px;max-width:1200px;margin-inline:auto;line-height:1.45}
 h1{font-size:1.5em;margin:0 0 4px} .sub{color:var(--muted);margin-bottom:20px}
 .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}
@@ -36,6 +37,7 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.9em}
 button{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:8px;padding:6px 12px;cursor:pointer;align-self:flex-start}
 h2{font-size:1.15em;margin:28px 0 8px} ul{padding-left:20px} li{margin:4px 0}
 .zero{color:var(--red);font-weight:600}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 `;
 
 // Odnośnik względny — raport zbiorczy i raporty kont przenoszą się razem z folderem projektu.
@@ -120,7 +122,7 @@ export function buildZbiorczy({ wyniki, pominiete = [], outputPath, cli = '.clau
         pominiete.length && `<li><strong>Pominięte:</strong> ${esc(pominiete.join(', '))}.</li>`,
     ].filter(Boolean).join('\n');
 
-    const body = `<h1>Słowa kluczowe — propozycja wstrzymań</h1>
+    const body = `<div class="top"><h1>Słowa kluczowe — propozycja wstrzymań</h1>${przyciskMotywu()}</div>
 <div class="sub">${new Date().toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' })}`
         + `${okres ? ` · rok: ${fmtPeriod(okres.days365.start, okres.days365.end)} · 30 dni: ${fmtPeriod(okres.days30.start, okres.days30.end)}` : ''}`
         + ` · ${fmt(wyniki.length)} ${odmien(wyniki.length, 'konto', 'konta', 'kont')} · <strong>nic nie wstrzymane — czeka na akceptację</strong></div>
@@ -139,7 +141,8 @@ ${zPewnymi.length ? zPewnymi.map(w => kartaKonta(w, outputPath, cli)).join('\n')
 ${tabelaDoSprawdzenia(ok)}
 <p class="sub" style="margin-top:28px">Wygenerowano ${new Date().toLocaleString('pl-PL')} · skill <code>gads-przeglad-slow-kluczowych</code> (--all) · dane: Google Ads API</p>`;
 
-    return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    return `<!doctype html><html lang="pl" data-theme="${motywDomyslny()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+${motywHead()}
 <title>Słowa kluczowe — zbiorczo</title>
 <style>${CSS}</style></head>
 <body>${body}
@@ -149,5 +152,6 @@ function cp(id, btn) {
   navigator.clipboard.writeText(t.value).then(() => { btn.textContent = 'Skopiowano'; setTimeout(() => btn.textContent = 'Kopiuj', 1500); });
 }
 </script>
+${motywSkrypt()}
 </body></html>`;
 }

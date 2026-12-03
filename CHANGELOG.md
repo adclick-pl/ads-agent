@@ -7,6 +7,25 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ---
 
+## 2026-12-03
+
+### Zmiany
+
+- **Raporty otwierają się w jasnym motywie, a przełącznik jest w każdym raporcie**
+  (`gads-przeglad-slow-kluczowych`, także raport zbiorczy, `gads-wykluczenia-hasel`).
+  Przycisk „☾ Tryb ciemny” / „☀︎ Tryb jasny” w nagłówku zmienia motyw, a przeglądarka
+  zapamiętuje wybór dla wszystkich raportów naraz. Wolisz ciemny od startu? Dodaj w
+  `.claude/settings.json` sekcję `"env": { "ADSAGENT_MOTYW": "dark" }`. Wybór zapisany
+  wcześniej w poszczególnych raportach nie przechodzi — wystarczy raz kliknąć przycisk.
+
+### Poprawki
+
+- **Porównanie okresów w GA4 liczy dni poprawnie** (`ga4-connector`, `--compare` bez
+  `--from`/`--to`). Nagłówek pokazywał „dni: 0 vs 30”, a przy okresach różnej długości
+  procent zmiany nie był przeliczany na dzień.
+
+---
+
 ## 2026-12-01
 
 ### Poprawki

@@ -1,11 +1,12 @@
 /**
- * raport-html.js — pełny raport HTML: motyw dark/light, CSS, rendery paneli.
+ * raport-html.js — pełny raport HTML: CSS (motyw jasny/ciemny), rendery paneli.
  *
  * Skrypt jest liczbowy (bez LLM), więc raport też jest liczbowy — bez wykresów, bez
- * Chart.js. Motyw dark/light zachowany, żeby pracowało się przy nim wygodnie.
+ * Chart.js. Przełącznik motywu: ./motyw.js.
  */
 
 import { fmt, fmtMoney, pct, fmtPeriod } from './format.js';
+import { motywDomyslny, motywHead, przyciskMotywu, motywSkrypt } from './motyw.js';
 import {
     MAX_ROWS, KONTO, grupujPoKampanii, emptyMetrics, isBrand,
 } from './analiza.js';
@@ -172,25 +173,6 @@ export const PAGE_CSS = `
   .excl-empty, .pusty { color: var(--text3); font-size: 0.85em; padding: 12px 0; }
   .limit-note { font-size: 0.8em; color: var(--text3); margin: 6px 0 12px; }
 `;
-
-export function themeToggleScript(storageKey = 'przeglad-slow-kluczowych-theme') {
-    return `
-<script>
-function toggleTheme() {
-  const html = document.documentElement;
-  const dark = html.getAttribute('data-theme') !== 'dark';
-  html.setAttribute('data-theme', dark ? 'dark' : 'light');
-  document.getElementById('themeBtn').textContent = dark ? '☀️ Light mode' : '🌙 Dark mode';
-  localStorage.setItem('${storageKey}', dark ? 'dark' : 'light');
-}
-
-(function() {
-  const saved = localStorage.getItem('${storageKey}') || 'dark';
-  document.documentElement.setAttribute('data-theme', saved);
-  document.getElementById('themeBtn').textContent = saved === 'dark' ? '☀️ Light mode' : '🌙 Dark mode';
-})();
-</script>`;
-}
 
 // ============================================================
 // HELPERY PREZENTACYJNE
@@ -457,7 +439,7 @@ export function buildReport({ accountName, dates, industry, isEcom, model, pause
     <div class="subtitle">Audyt słów kluczowych w koncie · 30 dni: ${fmtPeriod(dates.days30.start, dates.days30.end)}</div>
   </div>
   <div class="header-right">
-    <button class="theme-toggle" id="themeBtn" onclick="toggleTheme()">🌙 Dark mode</button>
+    ${przyciskMotywu()}
     <div style="margin-top:8px">${industry ? esc(industry) : ''}</div>
   </div>
 </div>
@@ -490,16 +472,17 @@ document.querySelectorAll('.nav-bar a').forEach(a => {
 </script>`;
 
     return `<!DOCTYPE html>
-<html lang="pl" data-theme="dark">
+<html lang="pl" data-theme="${motywDomyslny()}">
 <head>
 <meta charset="UTF-8">
+${motywHead()}
 <title>Słowa kluczowe — ${esc(accountName)}</title>
 <style>${PAGE_CSS}</style>
 </head>
 <body>
 ${body}
 ${scripts}
-${themeToggleScript()}
+${motywSkrypt()}
 </body>
 </html>`;
 }

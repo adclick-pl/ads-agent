@@ -417,7 +417,8 @@ celu 3,5 lądowało wśród kandydatów tylko dlatego, że Brand ma średnią 9.
 |---|---|
 | `scripts/wykluczenia-hasel.js` | CLI, pobranie danych, orkiestracja, pliki wymiany |
 | `scripts/analiza.js` | logika sygnałów — czyste funkcje, zero I/O |
-| `scripts/raport-html.js` | raport HTML (motyw dark/light, tabele, lista do skopiowania) |
+| `scripts/raport-html.js` | raport HTML (tabele, lista do skopiowania) |
+| `scripts/motyw.js` | motyw jasny/ciemny i przełącznik (samodzielna kopia, wspólna dla raportów) |
 | `scripts/format.js` | formatery pl-PL, waluta konta, okna czasowe |
 | `scripts/connector.js` | **jedyne** miejsce ze ścieżką do konektora `gads-connector` |
 

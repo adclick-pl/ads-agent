@@ -4,6 +4,7 @@
  *
  *   node .claude/skills/feedback/scripts/feedback.js --action=podglad < zgloszenie.json
  *   node .claude/skills/feedback/scripts/feedback.js --action=wyslij --plik=<ścieżka z podglądu>
+ *   node .claude/skills/feedback/scripts/feedback.js --action=moje      (tylko Pro: status własnych zgłoszeń)
  *
  * `podglad` czyta ze standardowego wejścia JSON { rodzaj, skill, opis, kontekst, mail },
  * sprawdza go, dokłada wersję paczki, system i Node, zapisuje gotowe zgłoszenie w folderze
@@ -12,6 +13,7 @@
  *
  * Adsagent Pro: klucz ADS_AGENT_PRO_KEY z `.env` idzie w nagłówku Authorization (serwer
  * rozpoznaje po nim kupującego), więc mail do odpowiedzi nie jest potrzebny i nie jest wysyłany.
+ * Po tym samym kluczu `moje` zwraca status zgłoszeń wysłanych z tej licencji.
  * Klucza skrypt nie wypisuje. Wynik zawsze jako JSON na stdout.
  */
 
@@ -22,6 +24,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const URL_FEEDBACK = 'https://adsagent.pl/pro-api/feedback.php';
+const URL_STATUS = 'https://adsagent.pl/pro-api/feedback-status.php';
 // Te same limity sprawdza serwer — tu tylko po to, żeby powiedzieć o nich przed wysłaniem.
 const LIMITY = { skill: 80, opis: 5000, kontekst: 12000, mail: 200 };
 const MAKS_BAJTOW = 20 * 1024;
@@ -132,12 +135,29 @@ async function wyslij() {
   wypisz({ stan: 'wyslane', numer: wynik.numer });
 }
 
+async function moje() {
+  const klucz = kluczPro();
+  if (!klucz) return wypisz({ stan: 'brak-pro', komunikat: 'Status zgłoszeń jest dostępny w Adsagent Pro (brak ADS_AGENT_PRO_KEY w .env).' });
+  let odp;
+  try {
+    odp = await fetch(URL_STATUS, { method: 'POST', headers: { Authorization: `Bearer ${klucz}` } });
+  } catch (e) {
+    return wypisz({ stan: 'blad-sieci', komunikat: `Nie udało się połączyć z serwerem (${e.cause?.code || e.message}). Spróbuj za kilka minut.` });
+  }
+  let wynik = {};
+  try {
+    wynik = await odp.json();
+  } catch {}
+  if (!odp.ok) return wypisz({ stan: 'blad-serwera', kod: odp.status, komunikat: wynik.komunikat || `HTTP ${odp.status}` });
+  wypisz({ stan: 'ok', zgloszenia: wynik.zgloszenia || [] });
+}
+
 // Uruchomiony jako skrypt (test importuje tylko zbudujZgloszenie).
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const akcje = { podglad, wyslij };
+  const akcje = { podglad, wyslij, moje };
   const akcja = akcje[argumenty.action];
   if (!akcja) {
-    wypisz({ stan: 'blad', komunikat: 'Użycie: --action=podglad (JSON na wejściu) albo --action=wyslij --plik=<ścieżka>.' });
+    wypisz({ stan: 'blad', komunikat: 'Użycie: --action=podglad (JSON na wejściu), --action=wyslij --plik=<ścieżka> albo --action=moje.' });
     process.exitCode = 1;
   } else {
     await akcja();

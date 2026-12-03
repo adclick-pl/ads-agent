@@ -13,6 +13,7 @@
 
 import { fmt, fmtMoney, fmtPeriod } from './format.js';
 import { yearOf, poziomSygnalu } from './analiza.js';
+import { motywDomyslny, motywHead, przyciskMotywu, motywSkrypt } from './motyw.js';
 
 // Ile wierszy pokazujemy w jednej tabeli. Listy bywają ogromne (samo PMax potrafi
 // dać ponad tysiąc kandydatów), a są posortowane wg kosztu — poniżej progu mowa
@@ -109,15 +110,8 @@ const PAGE_CSS = `
   .footer { text-align: center; color: var(--text3); font-size: 0.78em; margin-top: 20px; line-height: 1.7; }
 `;
 
-const THEME_SCRIPT = `
+const PAGE_SCRIPT = `
 <script>
-function toggleTheme() {
-  const html = document.documentElement;
-  const dark = html.getAttribute('data-theme') !== 'dark';
-  html.setAttribute('data-theme', dark ? 'dark' : 'light');
-  document.getElementById('themeBtn').textContent = dark ? '☀️ Light mode' : '🌙 Dark mode';
-  localStorage.setItem('wykluczenia-theme', dark ? 'dark' : 'light');
-}
 function copyBox(btn, id) {
   const t = document.getElementById(id);
   t.select();
@@ -131,11 +125,6 @@ function toggleAllCamps(btn) {
   sections.forEach(d => { d.open = rozwin; });
   btn.textContent = rozwin ? 'Zwiń wszystkie' : 'Rozwiń wszystkie';
 }
-(function () {
-  const saved = localStorage.getItem('wykluczenia-theme') || 'dark';
-  document.documentElement.setAttribute('data-theme', saved);
-  document.getElementById('themeBtn').textContent = saved === 'dark' ? '☀️ Light mode' : '🌙 Dark mode';
-})();
 </script>`;
 
 const esc = (s) => String(s ?? '')
@@ -339,7 +328,7 @@ export function buildReport({
     <div class="subtitle">Wykluczające słowa kluczowe — kandydaci${industry ? ` · ${esc(industry)}` : ''}</div>
   </div>
   <div class="header-right">
-    <button class="theme-toggle" onclick="toggleTheme()" id="themeBtn">☀️ Light mode</button>
+    ${przyciskMotywu()}
     <div><strong>Okres oceny:</strong> ${fmtPeriod(dates.days30.start, dates.days30.end)}</div>
     <div style="font-size:0.9em">Kontekst roczny: ${fmtPeriod(dates.days365.start, dates.days365.end)}</div>
     <div style="font-size:0.9em">Wygenerowano: ${new Date().toLocaleDateString('pl-PL')}</div>
@@ -393,16 +382,18 @@ ${pewne.length && zKandydatami.length > 1 ? `
 </div>`;
 
     return `<!DOCTYPE html>
-<html lang="pl" data-theme="dark">
+<html lang="pl" data-theme="${motywDomyslny()}">
 <head>
 <meta charset="UTF-8">
+${motywHead()}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wykluczenia haseł — ${esc(accountName)}</title>
 <style>${PAGE_CSS}</style>
 </head>
 <body>
 ${bodyHtml}
-${THEME_SCRIPT}
+${PAGE_SCRIPT}
+${motywSkrypt()}
 </body>
 </html>`;
 }

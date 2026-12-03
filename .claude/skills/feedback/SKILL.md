@@ -5,9 +5,10 @@ description: >
   dotyczy, zbiera z rozmowy potrzebny kontekst (skill, komenda, treść błędu), pokazuje
   dokładnie, co wyśle, i wysyła dopiero po zgodzie. USE WHEN użytkownik mówi "/feedback",
   "zgłoś błąd", "coś nie działa, zgłoś to", "mam pomysł na skill", "prześlij uwagę autorom",
-  "wyślij feedback". NIE używaj do naprawiania błędu w tej sesji — zgłoszenie tylko
+  "wyślij feedback". Pokazuje też status wysłanych zgłoszeń (Pro): "status zgłoszenia",
+  "co z moim zgłoszeniem", "moje zgłoszenia". NIE używaj do naprawiania błędu w tej sesji — zgłoszenie tylko
   informuje autorów.
-  Triggers: "/feedback", "zgłoś błąd", "zgłoś pomysł", "wyślij uwagę".
+  Triggers: "/feedback", "zgłoś błąd", "zgłoś pomysł", "wyślij uwagę", "status zgłoszenia".
 ---
 
 # Skill: feedback
@@ -56,3 +57,16 @@ node .claude/skills/feedback/scripts/feedback.js --action=wyslij --plik=<plik z 
 
 `stan: wyslane` → podziękuj i podaj `numer` zgłoszenia. Inny stan → przekaż `komunikat`
 (przy `blad-sieci` zaproponuj spróbować później; zgłoszenie z podglądu nadal czeka w `plik`).
+
+## Status wysłanych zgłoszeń (Pro)
+
+Gdy użytkownik pyta, co z jego zgłoszeniami:
+
+```bash
+node .claude/skills/feedback/scripts/feedback.js --action=moje
+```
+
+`stan: ok` → wypisz krótko każde: numer, data, skrót opisu, status i notatkę autorów.
+Statusy: `wyslane` (czeka na odbiór), `otwarte` (przyjęte, w kolejce), `rozwiazane`,
+`odrzucone`. Przy `rozwiazane` z notatką o wersji zaproponuj `/aktualizuj`.
+`stan: brak-pro` → powiedz, że podgląd statusu jest w wersji Pro. Inny stan → przekaż `komunikat`.
