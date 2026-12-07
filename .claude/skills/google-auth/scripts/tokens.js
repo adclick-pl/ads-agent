@@ -298,7 +298,7 @@ export async function getAccessToken(service, selector) {
       throw new AuthError(
         'INVALID_GRANT',
         `Token konta ${acct.email} został unieważniony (${data.error_description || 'invalid_grant'}).\n` +
-          `Przyczyny: zmiana hasła (dotyczy tokenów z Gmailem), cofnięty dostęp, 6 miesięcy bez użycia.\n` +
+          `Przyczyny: aplikacja OAuth w trybie „Testing” (logowanie wygasa co 7 dni — to normalne), zmiana hasła (tokeny z Gmailem), cofnięty dostęp, 6 miesięcy bez użycia.\n` +
           `Autoryzuj ponownie: node "${CLI}" --action=auth --services=${acct.services.join(',')} --account=${acct.email}`
       );
     }

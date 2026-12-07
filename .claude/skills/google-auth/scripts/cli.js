@@ -74,7 +74,7 @@ const actions = {
       console.log(`${a.default ? '★' : ' '} ${a.email}${a.label ? `  [${a.label}]` : ''}  ${health}`);
       console.log(`    usługi: ${a.services.join(', ') || '(żadne)'}   odnowiony: ${String(a.updated_at || '').slice(0, 10)}`);
       if (a.refresh_expires_at) {
-        console.log(`    ⚠️ token wygaśnie ${a.refresh_expires_at.slice(0, 10)} — aplikacja OAuth jest w trybie „Testing”; opublikuj ją (Audience → Publish app)`);
+        console.log(`    ⚠️ token wygaśnie ${a.refresh_expires_at.slice(0, 10)} (aplikacja OAuth w trybie „Testing”) — potem zaloguj ponownie: --action=auth --services=${a.services.join(',')} --account=${a.email}`);
       }
     }
     console.log('\n★ = konto domyślne (gdy kilka kont ma tę samą usługę)\n');
@@ -122,8 +122,11 @@ const actions = {
         console.log(lines.join('\n'));
         html(`<h2>✓ Gotowe — ${r.email}</h2><p>Możesz zamknąć to okno.</p>`);
         if (!arg('keep')) {
+          // Bez process.exit(): na Windows (Node 22+) wyjście w trakcie zamykania połączeń
+          // po fetch kończy się awarią „UV_HANDLE_CLOSING” (kod 127), choć token jest zapisany.
+          // Po zamknięciu serwera proces kończy się sam — timeout niżej ma unref().
           server.close();
-          process.exit(0);
+          server.closeAllConnections();
         }
       } catch (e) {
         html(`<h2>Błąd</h2><pre>${e.message}</pre>`);

@@ -120,6 +120,127 @@ export function resolveAccount(selector, startDir = process.cwd()) {
 }
 
 /**
+ * The account the user meant, whatever they typed: registry first (key, name,
+ * alias, ID), then — when the registry doesn't know it — the accounts this Google
+ * login can reach, matched by name or ID. A fresh install has no registry, and "run
+ * it on Zielony Ogród" has to work there too; the registry is a convenience, not a gate.
+ *
+ * Always returns a record shaped like `resolveAccount`'s, plus `zrodlo: 'api'` when
+ * it came from the login's accounts. Its `key` (client folder) is exactly what
+ * `init-accounts` would write for it next to the current registry — same rules for
+ * same-brand accounts on several markets — so the folder doesn't move once the
+ * registry exists. A raw 10-digit ID this login can't see comes back as `{ id }`
+ * with `zrodlo: 'id'` (the API gives the real answer). Several accounts matching a
+ * name, or none, throws with the candidates — never a silent pick.
+ */
+export async function znajdzKonto(selector, startDir = process.cwd()) {
+  const zRejestru = resolveAccount(selector, startDir);
+  if (zRejestru) return zRejestru;
+
+  const sel = String(selector ?? '').trim();
+  if (!sel) return null;
+  const cyfry = sel.replace(/\D/g, '');
+  const czyId = /^[\d\s-]+$/.test(sel) && cyfry.length === 10;
+  const bez = { key: undefined, name: undefined, login_customer_id: undefined, currency: undefined,
+    timezone: undefined, type: undefined, default: false, aliases: [] };
+
+  // Dynamic import: queries.js → client.js → this module, a static import would be a cycle.
+  const { listAccessibleAccounts } = await import('./queries.js');
+  const rows = await uzupelnijNazwy(await listAccessibleAccounts());
+  let r;
+  if (czyId) {
+    // Also for an ID: the list knows the MCC (or that it is shared directly), the default doesn't.
+    r = rows.find((x) => cleanId(x.id) === cyfry);
+    if (!r) return { ...bez, id: cyfry, zrodlo: 'id' };
+  } else {
+    r = dopasujKonto(sel, rows);
+    console.error(`ℹ️  Konto „${r.descriptive_name}" (${r.id}) znalezione po nazwie w Google Ads.`);
+  }
+  const rejestr = Object.fromEntries(loadAccounts(startDir).map((a) => [a.key, { id: a.id }]));
+  const key = Object.entries(buildRegistryDraft(rows, rejestr).add).find(([, e]) => e.id === cleanId(r.id))?.[0];
+  if (!findAccountsFile(startDir)) {
+    console.error('   Po zakończeniu zaproponuj użytkownikowi listę kont (wtedy konta wskazuje się krótką');
+    console.error('   nazwą bez pytania API): node .claude/skills/gads-connector/scripts/cli.js --action=init-accounts');
+    console.error('   — bez --commit tylko podgląd.');
+  }
+  return { ...bez, key, name: r.descriptive_name || r.nazwa_z_reklam || undefined, id: cleanId(r.id),
+    login_customer_id: cleanId(r.login_customer_id), currency: r.currency_code || undefined,
+    timezone: r.time_zone || undefined, zrodlo: 'api' };
+}
+
+/**
+ * Every account an "all accounts" run should cover: the registry when it has entries,
+ * otherwise the enabled client accounts this login can reach. Same reason as
+ * `znajdzKonto` — a fresh install must work before anyone builds a registry.
+ *
+ * Without a registry the entries are exactly what `init-accounts` would write
+ * (`buildRegistryDraft`): same keys, so client folders don't move when the registry
+ * appears later, and the same skips (MCC, disabled, unnamed) — unnamed ones are
+ * printed, because those are real accounts left out of the run.
+ */
+export async function wszystkieKonta(startDir = process.cwd()) {
+  const zRejestru = loadAccounts(startDir);
+  if (zRejestru.length) return zRejestru;
+
+  const { listAccessibleAccounts } = await import('./queries.js');
+  const { add, skipped } = buildRegistryDraft(await uzupelnijNazwy(await listAccessibleAccounts()), {});
+  const konta = Object.entries(add).map(([key, e]) => ({
+    key, name: e.name, id: e.id, login_customer_id: e.login_customer_id, googleAccount: undefined,
+    currency: e.currency, timezone: e.timezone, type: undefined, default: false, aliases: [], zrodlo: 'api',
+  }));
+  console.error(`ℹ️  Listy kont (.claude/accounts.json) nie ma — biorę ${konta.length} włączonych kont tego loginu z Google Ads.`);
+  const inne = skipped.filter((s) => !/^(konto managerskie|status )/.test(s.reason));
+  for (const s of inne) console.error(`   – pominięte: ${s.name || '(bez nazwy)'} (${s.id}) — ${s.reason}`);
+  console.error('   Po zakończeniu zaproponuj użytkownikowi listę kont (wybór kont do przeglądu, krótkie nazwy):');
+  console.error('   node .claude/skills/gads-connector/scripts/cli.js --action=init-accounts — bez --commit tylko podgląd.');
+  return konta;
+}
+
+/**
+ * Pick the one account a typed name means from `listAccessibleAccounts()` rows.
+ * Pure (no API), so the matching policy is testable offline. Tiers, most precise
+ * first: exact name → same slug (case, Polish letters, "sp. z o.o.", ".pl" ignored)
+ * → a fragment that starts the name or covers most of it. Several hits in a tier
+ * throw with the candidates — unless exactly one of them is enabled.
+ */
+export function dopasujKonto(sel, rows = []) {
+  const konta = rows.filter((r) => r.id && !r.manager && r.status !== 'INACCESSIBLE');
+  const lower = String(sel).trim().toLowerCase();
+  const slug = slugifyName(sel);
+  // A fragment counts only as the start of the name or as most of it: "zielony" finds
+  // "Zielony Ogród", but "ogr" must not quietly pick "Zielony Ogród".
+  const fragment = (nazwa) => {
+    const s = slugifyName(nazwa);
+    return slug.length >= 3 && s.includes(slug) && (s.startsWith(slug) || slug.length * 2 >= s.length);
+  };
+  const tiers = [
+    konta.filter((r) => (r.descriptive_name || '').toLowerCase() === lower),
+    slug ? konta.filter((r) => slugifyName(r.descriptive_name) === slug) : [],
+    konta.filter((r) => fragment(r.descriptive_name)),
+  ];
+  const opis = (r) => `   ${r.descriptive_name || '(bez nazwy)'} — ${r.id}${ENABLED.has(r.status) ? '' : ` (status ${r.status})`}`;
+
+  for (let trafienia of tiers) {
+    // A cancelled twin of a live account is not a real ambiguity.
+    if (trafienia.length > 1) {
+      const wlaczone = trafienia.filter((r) => ENABLED.has(r.status));
+      if (wlaczone.length === 1) trafienia = wlaczone;
+    }
+    if (trafienia.length === 1) return trafienia[0];
+    if (trafienia.length > 1) {
+      throw new Error(`„${sel}" pasuje do ${trafienia.length} kont Google Ads:\n${trafienia.map(opis).join('\n')}\n` +
+        'Zapytaj użytkownika, o które chodzi, i uruchom ponownie z jego 10-cyfrowym ID.');
+    }
+  }
+
+  const lista = konta.filter((r) => ENABLED.has(r.status))
+    .sort((a, b) => Number(!a.descriptive_name) - Number(!b.descriptive_name)); // unnamed last
+  throw new Error(`Nie ma konta „${sel}" ani na liście kont, ani wśród kont Google Ads tego loginu.\n` +
+    (lista.length ? `Dostępne konta (${lista.length}):\n${lista.slice(0, 40).map(opis).join('\n')}` +
+      (lista.length > 40 ? `\n   … i ${lista.length - 40} więcej` : '') : 'Ten login nie widzi żadnego włączonego konta.'));
+}
+
+/**
  * Structural collisions in the registry, as human-readable lines. Empty array
  * means the registry is unambiguous.
  *
@@ -197,6 +318,9 @@ const PL_CHARS = { ą: 'a', ć: 'c', ę: 'e', ł: 'l', ń: 'n', ó: 'o', ś: 's'
  * Boilerplate that carries no identity. Applied AFTER lowercasing and the Polish
  * transliteration, so every pattern here is plain ASCII.
  */
+/** Domain endings stripped from names; the last one is the account's market (`rynekZNazwy`). */
+const DOMENA = /\.(pl|com|eu|net|org|es|info|shop|store|de|uk|co)\b/g;
+
 const NOISE = [
   /\bsp[\s.]*z[\s.]*o[\s.]*o\.?/g,                    // sp. z o.o. / sp z oo / spzoo
   /\bspolka\b/g,
@@ -204,7 +328,7 @@ const NOISE = [
   /\bs\.\s*c\./g,                                     // S.C.
   /\b[pf]\.?\s*h\.?\s*u\.?\b/g,                       // PHU / FHU / P.H.U.
   /\b(ltd|llc|inc|gmbh|bv)\b/g,                       // common international forms
-  /\.(pl|com|eu|net|org|es|info|shop|store|de|uk|co)\b/g, // domain endings ("com" before "co")
+  DOMENA,                                             // domain endings ("com" before "co")
   /\b(www|mcc)\b/g,
   /\bga\s?4\b/g,                                      // GA4 tag carried over from property names
   /\bgoogle\s+ads\b/g,                                // boilerplate in Ads account names
@@ -234,6 +358,13 @@ export function accountSlug(name, blockId) {
   if (/^\d+$/.test(s)) return '';
   if (blockId && s === String(blockId)) return '';
   return s;
+}
+
+/** Market from the account name: the last domain ending ("Zielony Ogród.com.pl" → "pl"), or ''. */
+export function rynekZNazwy(name) {
+  const s = String(name || '').toLowerCase();
+  const all = [...s.matchAll(DOMENA)];
+  return all.length ? all[all.length - 1][1] : '';
 }
 
 /**
@@ -273,8 +404,9 @@ export function clientsDir(startDir = process.cwd()) {
 //   * no overwrite — an id already in the registry is left exactly as it is, so
 //     re-running is safe. Same rule as the sitelink writer: declarative, not
 //     imperative.
-//   * no naming under ambiguity — two accounts slugging to the same key are both
-//     skipped and reported, never suffixed into `client2`.
+//   * no meaningless names — two accounts slugging to the same key get the market
+//     from their names ("…pl", "…es"; one brand on several markets is the common
+//     case), else the last 4 digits of the ID. Never `client2`.
 // ---------------------------------------------------------------------------
 
 /** Where a registry write lands: the one found by walking up, else the package root. */
@@ -287,6 +419,25 @@ export function registryPath(startDir = process.cwd()) {
 }
 
 const ENABLED = new Set(['ENABLED', 2, '2']);
+
+/**
+ * Rows of enabled client accounts with no usable name in Google Ads get
+ * `nazwa_z_reklam` — the domain their ads point to ("zielonyogrod.pl"), which
+ * `buildRegistryDraft` then names the folder after. Queries only those rows.
+ * Every path that builds keys from `listAccessibleAccounts()` runs it first, so a
+ * nameless account gets the same folder in init-accounts, "all accounts" and a
+ * single-account run.
+ */
+export async function uzupelnijNazwy(rows = []) {
+  const bezNazwy = rows.filter((r) => r.id && !r.manager && ENABLED.has(r.status) && !accountSlug(r.descriptive_name, cleanId(r.id)));
+  if (!bezNazwy.length) return rows;
+  const { domenaZReklam } = await import('./queries.js');
+  await Promise.all(bezNazwy.map(async (r) => {
+    const d = await domenaZReklam(cleanId(r.id), { loginCustomerId: cleanId(r.login_customer_id) });
+    r.nazwa_z_reklam = d.baseDomain ? `${d.baseDomain}.${d.tld}` : '';
+  }));
+  return rows;
+}
 
 /**
  * Turn rows from `listAccessibleAccounts()` into registry entries to ADD.
@@ -320,25 +471,38 @@ export function buildRegistryDraft(rows = [], existing = {}) {
     if (!id) { skip(r, 'brak ID konta'); continue; }
     if (knownIds.has(id)) { skip(r, `już w rejestrze pod kluczem „${knownIds.get(id)}"`); continue; }
 
-    const key = accountSlug(r.descriptive_name, id);
-    if (!key) { skip(r, 'z nazwy konta nie da się zbudować czytelnego klucza — nazwij je ręcznie'); continue; }
-    if (knownKeys.has(key)) { skip(r, `klucz „${key}" jest już zajęty w rejestrze — nazwij to konto ręcznie`); continue; }
-    candidates.push({ row: r, id, key });
+    // No usable name: the domain its ads point to (`uzupelnijNazwy`), and as the last
+    // resort "konto" + 4 digits — a real account is never left out over its name.
+    const nazwa = accountSlug(r.descriptive_name, id) ? r.descriptive_name : (r.nazwa_z_reklam || '');
+    const key = accountSlug(nazwa, id) || `konto${id.slice(-4)}`;
+    candidates.push({ row: r, id, key, nazwa });
   }
 
+  // One brand on several markets ("Zielony Ogród.pl", "Zielony Ogród.es") is common,
+  // and both names slug to the same key. Such accounts get the market from the name
+  // ("zielonyogrodpl", "zielonyogrodes"); the one without a market keeps the plain key
+  // if it is the only one; whatever still collides gets the last 4 digits of its ID.
+  // Same when the plain key is already taken in the registry.
   const perKey = new Map();
   for (const c of candidates) perKey.set(c.key, [...(perKey.get(c.key) || []), c]);
-
   for (const [key, group] of perKey) {
-    if (group.length > 1) {
-      // Suffixing would produce a selector that means nothing to an operator.
-      for (const c of group) {
-        skip(c.row, `nazwa daje ten sam klucz „${key}" co konto ${group.filter((g) => g !== c).map((g) => g.id).join(', ')} — nazwij je ręcznie`);
-      }
-      continue;
+    if (group.length === 1 && !knownKeys.has(key)) continue;
+    const bezRynku = group.filter((c) => !rynekZNazwy(c.nazwa));
+    for (const c of group) {
+      const rynek = rynekZNazwy(c.nazwa);
+      c.key = rynek ? key + rynek : (bezRynku.length === 1 && !knownKeys.has(key) ? key : key + c.id.slice(-4));
     }
-    const { row, id } = group[0];
-    const entry = { name: row.descriptive_name || key, id };
+    const ile = new Map();
+    for (const c of group) ile.set(c.key, (ile.get(c.key) || 0) + 1);
+    for (const c of group) if (ile.get(c.key) > 1 || knownKeys.has(c.key)) c.key = key + c.id.slice(-4);
+  }
+
+  const zajete = new Set(knownKeys);
+  for (const c of candidates) {
+    if (zajete.has(c.key)) { skip(c.row, `klucz „${c.key}" jest już zajęty — nazwij to konto ręcznie`); continue; }
+    zajete.add(c.key);
+    const { row, id, key } = c;
+    const entry = { name: row.descriptive_name || c.nazwa || key, id };
     if (row.login_customer_id) entry.login_customer_id = cleanId(row.login_customer_id);
     if (row.currency_code) entry.currency = row.currency_code;
     if (row.time_zone) entry.timezone = row.time_zone;

@@ -187,6 +187,33 @@ export async function listAccounts(customerId, opts = {}) {
 }
 
 /**
+ * The domain an account advertises: final URLs of enabled ads, else of enabled
+ * Performance Max asset groups (a PMax-only account has no ad_group_ad URLs).
+ * Names the client folder when the account itself has no name in Google Ads.
+ * `sklep.zielonyogrod.pl` → { hostname: 'sklep.zielonyogrod.pl', baseDomain: 'zielonyogrod', tld: 'pl' }.
+ */
+export async function domenaZReklam(customerId, { loginCustomerId } = {}) {
+  const TLD = new Set(['pl', 'com', 'eu', 'net', 'org', 'es', 'de', 'uk', 'co', 'io', 'app', 'shop', 'store']);
+  const zrodla = [
+    ['ad_group_ad.ad.final_urls', "SELECT ad_group_ad.ad.final_urls FROM ad_group_ad WHERE ad_group_ad.status = 'ENABLED' LIMIT 20"],
+    ['asset_group.final_urls', "SELECT asset_group.final_urls FROM asset_group WHERE asset_group.status = 'ENABLED' LIMIT 20"],
+  ];
+  for (const [pole, gaql] of zrodla) {
+    let rows;
+    try { rows = await runRawQuery(customerId, gaql, { loginCustomerId }); } catch { continue; }
+    for (const u of rows.flatMap((r) => r[pole] || [])) {
+      let hostname;
+      try { hostname = new URL(u).hostname.replace(/^www\./, ''); } catch { continue; }
+      const parts = hostname.split('.').filter(Boolean);
+      if (parts.length < 2) continue;
+      const baseDomain = [...parts].reverse().find((x) => !TLD.has(x)) || '';
+      if (baseDomain) return { hostname, baseDomain, tld: parts[parts.length - 1] };
+    }
+  }
+  return { hostname: null, baseDomain: '', tld: '' };
+}
+
+/**
  * Enumerate EVERY account the authenticated user can reach — not just one MCC's
  * children. Two sources are merged:
  *   1. Accounts shared directly with the user (`listAccessibleCustomers`). These
@@ -196,8 +223,10 @@ export async function listAccounts(customerId, opts = {}) {
  *      (`customer_client` under that MCC).
  *
  * Each returned row carries the `login_customer_id` you must pass to query that
- * account: empty/null for a directly-shared account (query it directly), or the
- * MCC id for a child account. Rows are de-duplicated by account id; if an account
+ * account: the account's OWN id for a directly-shared account, or the MCC id for a
+ * child account. Never empty: `getCustomer` fills an empty login with the default
+ * MCC from google-ads.yaml, and a directly-shared account outside that MCC then
+ * fails with "User doesn't have permission". Own id as login = query it directly. Rows are de-duplicated by account id; if an account
  * is reachable both ways, the direct path wins (it needs no MCC login).
  *
  * @returns {Promise<Array<{id:string, descriptive_name:string, manager:boolean,
@@ -232,7 +261,7 @@ export async function listAccessibleAccounts() {
         status: c.status ?? null,
         currency_code: c.currency_code ?? null,
         time_zone: c.time_zone ?? null,
-        login_customer_id: null,
+        login_customer_id: id,
         source: 'direct',
       };
     } catch (error) {

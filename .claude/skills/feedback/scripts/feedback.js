@@ -2,11 +2,12 @@
 /**
  * Zgłoszenie błędu albo pomysłu do autorów Ads-Agent. Uruchamiany z korzenia projektu.
  *
- *   node .claude/skills/feedback/scripts/feedback.js --action=podglad < zgloszenie.json
+ *   node .claude/skills/feedback/scripts/feedback.js --action=podglad --wejscie=feedback-wejscie.json
  *   node .claude/skills/feedback/scripts/feedback.js --action=wyslij --plik=<ścieżka z podglądu>
  *   node .claude/skills/feedback/scripts/feedback.js --action=moje      (tylko Pro: status własnych zgłoszeń)
  *
- * `podglad` czyta ze standardowego wejścia JSON { rodzaj, skill, opis, kontekst, mail },
+ * `podglad` czyta JSON { rodzaj, skill, opis, kontekst, mail } z pliku --wejscie (i usuwa ten plik)
+ * albo ze standardowego wejścia,
  * sprawdza go, dokłada wersję paczki, system i Node, zapisuje gotowe zgłoszenie w folderze
  * tymczasowym i wypisuje je w całości — to dokładnie to, co poleci. `wyslij` wysyła ten plik
  * bez zmian i go usuwa. Nic nie wychodzi z komputera przed `wyslij`.
@@ -26,8 +27,8 @@ import { fileURLToPath } from 'url';
 const URL_FEEDBACK = 'https://adsagent.pl/pro-api/feedback.php';
 const URL_STATUS = 'https://adsagent.pl/pro-api/feedback-status.php';
 // Te same limity sprawdza serwer — tu tylko po to, żeby powiedzieć o nich przed wysłaniem.
-const LIMITY = { skill: 80, opis: 5000, kontekst: 12000, mail: 200 };
-const MAKS_BAJTOW = 20 * 1024;
+const LIMITY = { skill: 80, opis: 5000, kontekst: 1000000, mail: 200 };
+const MAKS_BAJTOW = { pro: 1024 * 1024, free: 50 * 1024 };
 const RODZAJE = ['blad', 'pomysl'];
 
 const argumenty = Object.fromEntries(
@@ -88,16 +89,26 @@ export function zbudujZgloszenie(wejscie, { pro }) {
   for (const [pole, maks] of Object.entries(LIMITY)) {
     if ((z[pole] || '').length > maks) throw new Error(`Pole "${pole}" jest za długie (${z[pole].length} znaków, limit ${maks}). Skróć je.`);
   }
-  if (Buffer.byteLength(JSON.stringify(z)) > MAKS_BAJTOW) throw new Error('Zgłoszenie jest za duże (limit 20 KB). Skróć opis albo kontekst.');
+  const maks = pro ? MAKS_BAJTOW.pro : MAKS_BAJTOW.free;
+  if (Buffer.byteLength(JSON.stringify(z)) > maks) throw new Error(`Zgłoszenie jest za duże (limit ${pro ? '1 MB' : '50 KB'}). Skróć opis albo kontekst.`);
   return z;
 }
 
 async function podglad() {
-  let dane = '';
-  for await (const kawalek of process.stdin) dane += kawalek;
+  // Zgłoszenie z pliku (--wejscie), bo długi heredoc nie mieści się w linii poleceń Windows.
+  // Bez --wejscie — ze stdin (składane w całości, żeby nie rozciąć znaków UTF-8 na granicy kawałków).
+  let dane;
+  if (argumenty.wejscie) {
+    if (!fs.existsSync(argumenty.wejscie)) return wypisz({ stan: 'blad', komunikat: `Nie ma pliku ${argumenty.wejscie}.` });
+    dane = fs.readFileSync(argumenty.wejscie, 'utf8');
+  } else {
+    const kawalki = [];
+    for await (const kawalek of process.stdin) kawalki.push(Buffer.from(kawalek));
+    dane = Buffer.concat(kawalki).toString('utf8');
+  }
   let wejscie;
   try {
-    wejscie = JSON.parse(dane);
+    wejscie = JSON.parse(dane.replace(/^\uFEFF/, ''));
   } catch {
     return wypisz({ stan: 'blad', komunikat: 'Na wejściu nie ma poprawnego JSON-a.' });
   }
@@ -110,6 +121,8 @@ async function podglad() {
   }
   const plik = path.join(os.tmpdir(), `adsagent-feedback-${crypto.randomBytes(4).toString('hex')}.json`);
   fs.writeFileSync(plik, JSON.stringify(zgloszenie, null, 2));
+  // Wejście jest już w pliku podglądu; przy błędzie zostaje, żeby je poprawić i powtórzyć.
+  if (argumenty.wejscie) fs.rmSync(argumenty.wejscie, { force: true });
   wypisz({ stan: 'podglad', pro, plik, zgloszenie });
 }
 
@@ -157,7 +170,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const akcje = { podglad, wyslij, moje };
   const akcja = akcje[argumenty.action];
   if (!akcja) {
-    wypisz({ stan: 'blad', komunikat: 'Użycie: --action=podglad (JSON na wejściu), --action=wyslij --plik=<ścieżka> albo --action=moje.' });
+    wypisz({ stan: 'blad', komunikat: 'Użycie: --action=podglad --wejscie=<plik JSON>, --action=wyslij --plik=<ścieżka> albo --action=moje.' });
     process.exitCode = 1;
   } else {
     await akcja();

@@ -32,14 +32,16 @@ połączenia z kontem Google Ads.
   co kliknąć, i poczekaj.
 - **Nigdy nie czytaj ani nie wyświetlaj zawartości plików z sekretami**
   (`.env`, `~/google-ads.yaml`). Nie dodawaj ich do gita.
-- **Na samym początku** uprzedź użytkownika: jeśli na którymkolwiek kroku
-  zobaczy błąd, inny ekran niż opisujesz, albo utknie — ma **wkleić treść błędu
-  lub zrzut ekranu** do czatu, a Ty pomożesz. Powtarzaj to zaproszenie przy
-  krokach wykonywanych w przeglądarce (panele Google), gdzie nie widzisz ekranu.
-- Jeśli krok się nie powiedzie — zdiagnozuj i zaproponuj rozwiązanie, zanim
-  ruszysz dalej. Gdy błąd dzieje się po stronie użytkownika (przeglądarka,
-  terminal) i nie masz jego treści — **poproś o wklejenie błędu lub screenshota**,
-  zanim zgadniesz. Na końcu pliku masz tabelę najczęstszych problemów.
+- **Przypominaj użytkownikowi, że możesz mu pomóc, gdyby coś go zablokowało.**
+  Na starcie i na końcu **każdego** kroku w panelu Google dodaj zdanie w rodzaju:
+  *„Nie możesz czegoś znaleźć albo ekran wygląda inaczej? Zrób zrzut ekranu
+  i wklej tutaj — pokażę, gdzie kliknąć."* Panele Google zmieniają wygląd i język
+  częściej niż ten plik, więc ekran inny niż w opisie to normalna sytuacja i to
+  Ty ją rozwiązujesz. Gdy coś nie działa, a nie masz treści błędu, poproś o nią,
+  zanim zaczniesz zgadywać. Na końcu pliku masz tabelę najczęstszych problemów.
+- **Jeden ekran na wiadomość**, z bezpośrednim linkiem do tego ekranu, jeśli jest,
+  zamiast ścieżki w menu. Nazwy przycisków podawaj po polsku, a angielskie
+  w nawiasie.
 - **Wznawianie po przerwie:** instalacja może się zatrzymać na oczekiwaniu na
   wyższy poziom dostępu do API (krok 3.6). Jeśli użytkownik wraca
   i pisze np. *„Mam dostęp do API, kontynuujmy onboarding"*, przeczytaj ten plik
@@ -107,7 +109,7 @@ wykonacie **całą** konfigurację w Google Cloud (3.1–3.6), dodacie je jako *
 user** (3.3) i **nim** użytkownik autoryzuje aplikację (krok 4). To
 **niekoniecznie** adres, na którym użytkownik ma konto Claude — **nie podstawiaj
 go automatycznie**. Jeśli nie masz pewności, **zapytaj**. Gdy konto autoryzujące
-(krok 4) różni się od Test usera (3.3) albo nie ma dostępu do kont Ads —
+(krok 4) jest inne niż to z 3.3 albo nie ma dostępu do kont Ads —
 połączenie się nie powiedzie.
 
 **Zasada zapisu — zapisuj OD RAZU (krytyczne przy przerwaniu).** Każdą zdobytą
@@ -132,26 +134,30 @@ w rozmowie — przepada wraz z niedokończonym czatem.** Dlatego:
 **Google Ads API** → **Enable**. Po włączeniu projekt dostaje automatycznie
 dostęp **„Test"** (tylko konta testowe) — wyższy poziom ustawimy w 3.5.
 
-**3.3 Ekran zgody OAuth.** APIs & Services → OAuth consent screen.
-**Jeśli to pierwsze wejście — najpierw kliknij „Rozpocznij konfigurację" /
-„Get started"**; bez tego nie da się wpisać żadnych danych. Następnie uzupełnij:
+**3.3 Ekran zgody OAuth.** APIs & Services → OAuth consent screen (po polsku:
+**Platforma Google Auth**). **Jeśli to pierwsze wejście — najpierw kliknij „Get
+started" / „Rozpocznij"**; bez tego nie da się wpisać żadnych danych. Następnie uzupełnij:
 
-- **App name** (nazwa aplikacji): dowolna, np. „Ads-Agent".
-- **User support email** oraz **Developer contact email**: wpisz **adres konta
-  Google z dostępem do kont Google Ads** (ten ustalony wyżej). **Nie podstawiaj
-  automatycznie adresu, na którym użytkownik ma konto Claude** — jeśli konta Ads
-  (lub MCC) są na innym koncie Google, użyj tamtego.
-- **Audience / User type:** **External** (Zewnętrzny).
-- **Test users → Add users:** dodaj **ten sam adres** — konto Google z dostępem do
-  kont Google Ads (lub MCC). W trybie „Testing" **tylko** konta z tej listy mogą autoryzować aplikację;
-  jeśli będzie tu inny adres niż konto, którym logujesz się w kroku 4, autoryzacja
-  zwróci błąd.
+- **App name / Nazwa aplikacji:** dowolna, np. „Ads-Agent".
+- **User support email / Adres e-mail pomocy** oraz **Developer contact email /
+  Dane kontaktowe**: wpisz **adres konta Google z dostępem do kont Google Ads**
+  (ten ustalony wyżej). **Nie podstawiaj automatycznie adresu, na którym użytkownik
+  ma konto Claude** — jeśli konta Ads (lub MCC) są na innym koncie Google, użyj tamtego.
+- **Audience / Odbiorcy** — wybierz sam po domenie tego adresu:
+  - `@gmail.com` / `@googlemail.com` → **External / Zewnętrzni**.
+  - własna domena (np. `@firma.pl`) → **Internal / Wewnętrzni** (konto Google
+    Workspace: token nie wygasa, lista testowa niepotrzebna). Jeśli ta opcja jest
+    wyszarzona, konto nie należy do Workspace → **External / Zewnętrzni**.
+- **Tylko przy External:** Audience → **Test users → Add users / Użytkownicy
+  testowi → Dodaj użytkowników** — dodaj **ten sam adres**. Tylko konta z tej listy
+  mogą autoryzować aplikację; inny adres w kroku 4 = błąd autoryzacji.
 
-⚠️ **Ważne:** w trybie „Testing" refresh token wygasa po **7 dniach**. Żeby był
-trwały, po przejściu kreatora wróć na ekran zgody i kliknij **Publish app /
-Opublikuj aplikację** (status „In production"; w nowszym układzie ekranu znajdziesz
-to w zakładce **Audience**). Ostrzeżenie o niezweryfikowanej aplikacji jest
-**normalne** dla narzędzia używanego samodzielnie — przejdź dalej.
+**Aplikacji nie publikujemy** — zostaje w trybie „Testing" / „Testowanie".
+Publikacja wymaga strony głównej i polityki prywatności, a narzędzie działa bez
+niej. Przy External logowanie wygasa po **7 dniach** — uprzedź użytkownika, że
+wtedy konektor zgłosi `invalid_grant`, a Ty podasz mu link do ponownego logowania
+(jedno kliknięcie). Przy logowaniu Google pokaże ostrzeżenie o niezweryfikowanej
+aplikacji — to **normalne**: „Advanced / Zaawansowane" → „Go to Ads-Agent / Przejdź do: Ads-Agent".
 
 **3.4 Client ID + Client Secret.** APIs & Services → Credentials →
 Create credentials → OAuth client ID → Application type: **Desktop app**.
@@ -167,21 +173,25 @@ wniosków w „Centrum interfejsu API" na koncie Google Ads. **Nie kieruj tam
 użytkownika** — wnioski złożone w API Center nie są już rozpatrywane.
 
 1. W Google Cloud Console, w **tym samym projekcie** co w 3.1–3.4 (sprawdź nazwę
-   u góry ekranu), otwórz stronę **Google Ads API Overview** (APIs & Services →
-   Enabled APIs & services → **Google Ads API**).
-2. Poproś użytkownika, żeby odczytał **aktualny poziom dostępu** (Access level):
-   - **Basic** lub **Standard** → gotowe, **pomiń 3.6**, przejdź do 3.7.
-   - **Explorer** → realne konta już działają (z dziennym limitem operacji).
-     3.6 tylko, jeśli użytkownik chce wyższego limitu.
-   - **Test** → realne konta nie zadziałają. Rozwiń sekcję **„Upgrade access
-     level"** → kliknij **„Apply for access"** (następny poziom: **Explorer**).
-     Pomóż wypełnić pola — przy opisie zastosowania napisz gotowy tekst po
+   u góry ekranu), otwórz stronę Google Ads API: APIs & Services / Interfejsy API
+   i usługi → Enabled APIs & services / Włączone interfejsy API i usługi →
+   **Google Ads API**. W ramce **„Access levels" / „Poziomy dostępu"** kliknij
+   **„Manage" / „Zarządzaj"** — dopiero tam jest poziom dostępu i wniosek.
+2. Poproś użytkownika, żeby odczytał **aktualny poziom dostępu** (Current access
+   level / Bieżący poziom dostępu):
+   - **Basic / Podstawowy** lub **Standard** → gotowe, **pomiń 3.6**, przejdź do 3.7.
+   - **Explorer / Eksplorator** → realne konta już działają (z dziennym limitem
+     operacji). 3.6 tylko, jeśli użytkownik chce wyższego limitu.
+   - **Test / Testowanie** → realne konta nie zadziałają. Na tej samej stronie
+     złóż wniosek o następny poziom (**Explorer / Eksplorator**). Pomóż wypełnić pola — przy opisie zastosowania napisz gotowy tekst po
      angielsku (wewnętrzne narzędzie łączące się z kontami Google Ads przez API
      w Claude Code — odczyt danych i rutynowe optymalizacje) i daj do akceptacji
      **zanim wklei**. **Formularz wysyła użytkownik.**
 3. **Potwierdź wprost:** *„Czy wniosek został wysłany? Jaki poziom widzisz
-   teraz?"* Explorer bywa przyznawany **automatycznie** zaraz po wysłaniu. Jeśli
-   nadal „Test" → poproś o zrzut ekranu, potem „dalszy przebieg" niżej.
+   teraz?"* Explorer bywa przyznawany **automatycznie** — od razu albo po kilku
+   minutach (wtedy panel pokazuje, że wniosek jest „w trakcie sprawdzania"; niech
+   odświeży stronę). Jeśli dłużej „Test" → poproś o zrzut ekranu, potem „dalszy
+   przebieg" niżej.
 
 *Użytkownik ma stary developer token z API Center?* Nie jest już potrzebny —
 Google przeniósł jego poziom dostępu na projekt(y) Cloud, z których szły
@@ -238,7 +248,7 @@ zalogowano. Kolejne usługi (GA4, Search Console…) dokładają się do tego sa
    powrót z przeglądarki na `localhost:3000`, więc musi przeżyć między turami.
 2. W konsoli pojawi się **link** — przekaż go użytkownikowi. Niech otworzy go w
    przeglądarce i **zaloguje się dokładnie tym kontem Google, które ma dostęp do
-   kont Google Ads (lub MCC)** (to samo, które dodaliście jako Test user w 3.3), a następnie zatwierdzi
+   kont Google Ads (lub MCC)** (to samo co w 3.3), a następnie zatwierdzi
    uprawnienia. Zalogowanie **innym** kontem = token bez dostępu do właściwych
    kont Ads (typowy błąd).
    - Link **wymusza wybór konta**. Jeśli pojawi się złe konto, kliknij **„Użyj
@@ -370,10 +380,10 @@ i tylko za potwierdzeniem użytkownika, bo alias to decyzja nazewnicza.
 
 | Objaw | Co zrobić |
 |---|---|
-| `invalid_grant` | Refresh token unieważniony → `npm run google:status` pokaże konto, potem ponów autoryzację (`npm run connector:auth` w tle). Jeśli wraca co 7 dni (status pokazuje „token wygaśnie …"), aplikacja OAuth jest w trybie „Testing" — **opublikuj ją** (3.3, status „In production") i autoryzuj ostatni raz. |
+| `invalid_grant` | Logowanie wygasło → `npm run google:status` pokaże konto, potem ponów autoryzację (`npm run connector:auth` w tle) i podaj użytkownikowi link. Przy aplikacji External w trybie „Testing" to **normalne co 7 dni** — nic nie zmieniaj w Google Cloud, tylko zaloguj ponownie. |
 | `redirect_uri_mismatch` (Błąd 400 przy logowaniu) | **Problem klienta OAuth, NIE konta — zmiana zalogowanego konta tego nie naprawi.** Klient został utworzony jako „Web application" zamiast **Desktop app**. Utwórz nowy klient **Desktop app** (3.4), wstaw jego `client_id`/`client_secret` do `~/google-ads.yaml` i ponów `npm run connector:auth`. (Alternatywnie: w istniejącym kliencie Web dodaj `http://localhost:3000/oauth2callback` do *Authorized redirect URIs*.) |
 | `PERMISSION_DENIED` | Sprawdź `login_customer_id` (numer MCC, jeśli używasz) i czy konto Google ma dostęp do tego konta Ads. |
-| Autoryzacja OAuth blokowana („Access blocked" / „nie zweryfikowano aplikacji" dla danego konta) | Logujesz się kontem, którego **nie ma** na liście **Test users** (3.3), albo aplikacja nie jest opublikowana. Dodaj to konto jako Test user **lub** kliknij **Publish app**. Konto musi mieć dostęp do konta Google Ads (lub MCC). |
+| Autoryzacja OAuth blokowana („Access blocked" / „Odmowa dostępu") | External: logujesz się kontem, którego **nie ma** na liście **Test users / Użytkownicy testowi** (3.3) — dodaj je tam. Internal: konto spoza organizacji Workspace — zaloguj się kontem z tej domeny. Konto musi mieć dostęp do konta Google Ads (lub MCC). |
 | `CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION` (lub starsze `DEVELOPER_TOKEN_NOT_APPROVED`) | Projekt Cloud ma poziom „Test" → na stronie **Google Ads API Overview** złóż wniosek o Explorer (3.5). Sprawdź też, czy klient OAuth jest w **tym samym** projekcie, który ma dostęp. |
 | GA4: `has not been used` / `is disabled` | Nie włączono Analytics Data albo Analytics Admin API (krok 6.1). Konektor podaje gotowy link — kliknij „Włącz" i odczekaj minutę. |
 | GA4: 403 przy konkretnej usłudze | Zalogowane konto nie ma do niej dostępu. `--action=properties` pokaże, co widzi. Usługa na innym koncie Google → autoryzuj to konto (zapisze się obok) i wskaż je `--profile=<email>`. |

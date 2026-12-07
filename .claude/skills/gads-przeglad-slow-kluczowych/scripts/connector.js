@@ -12,11 +12,12 @@ export {
     runRawQuery,
     getAccountTimezone,
     formatInTimeZone,
+    domenaZReklam,
 } from '../../gads-connector/scripts/queries.js';
 
 export {
-    resolveAccount,
+    znajdzKonto,
     accountSlug,
-    loadAccounts,
+    wszystkieKonta,
     clientsDir,
 } from '../../gads-connector/scripts/accounts.js';

@@ -14,10 +14,11 @@
 export {
     runRawQuery,
     getSearchTerms,
+    domenaZReklam,
 } from '../../gads-connector/scripts/queries.js';
 
 export {
-    resolveAccount,
+    znajdzKonto,
     accountSlug,
     clientsDir,
 } from '../../gads-connector/scripts/accounts.js';

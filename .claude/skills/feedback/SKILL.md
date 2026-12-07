@@ -31,14 +31,19 @@ PMax”, `1234567890`). Opisujesz problem, nie konto.
 
 ## Krok 2 — Podgląd
 
-Przekaż zgłoszenie jako JSON na wejście skryptu (pola: `rodzaj`, `skill` — sama nazwa,
-może być pusta, `opis` — 1–5 zdań, `kontekst` — komenda, błąd, próby; `mail` — patrz niżej):
+Zapisz zgłoszenie jako JSON narzędziem do zapisu plików (nie heredoc w terminalu — długi tekst
+nie mieści się w linii poleceń Windows) do `feedback-wejscie.json` w korzeniu projektu. Pola: `rodzaj`, `skill` — sama nazwa,
+może być pusta, `opis` — 1–5 zdań, `kontekst` — komenda, błąd, próby; gdy użytkownik chce wysłać całą rozmowę, wklej ją tu w całości; `mail` — patrz niżej:
+
+```json
+{"rodzaj":"blad","skill":"gads-connector","opis":"…","kontekst":"…"}
+```
 
 ```bash
-node .claude/skills/feedback/scripts/feedback.js --action=podglad <<'EOF'
-{"rodzaj":"blad","skill":"gads-connector","opis":"…","kontekst":"…"}
-EOF
+node .claude/skills/feedback/scripts/feedback.js --action=podglad --wejscie=feedback-wejscie.json
 ```
+
+Skrypt usuwa `feedback-wejscie.json` po odczycie.
 
 Skrypt nic nie wysyła. Zwraca `zgloszenie` (dokładnie to, co poleci), `pro` i `plik`.
 `stan: blad` → popraw według `komunikat` i powtórz.

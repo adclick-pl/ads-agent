@@ -39,8 +39,8 @@ wykluczeń miejsc docelowych. Nie zmienia niczego na koncie — wykluczenia doda
 
 ## KROK 1 — Ustal konto
 
-Jeśli użytkownik nie podał, zapytaj. Konto wskazuje się aliasem z `.claude/accounts.json`
-albo 10-cyfrowym customer ID.
+Jeśli użytkownik nie podał, zapytaj. Konto: alias z `.claude/accounts.json`, nazwa konta z Google Ads albo 10-cyfrowy customer ID
+(bez listy kont skrypt szuka konta po nazwie).
 
 ```bash
 node ".claude/skills/gads-wykluczenia-hasel/scripts/wykluczenia-hasel.js" --account=1234567890 --open
@@ -244,7 +244,7 @@ Jeśli `terms` puste — pomiń ocenę, przebieg 1 to już finalny raport.
 
 ## KROK 3 — Podaj wynik
 
-Otwórz **ścieżkę, którą skrypt wypisał** w logu (`✅ Raport zapisany: …`) i streść
+Przeczytaj raport ze **ścieżki, którą skrypt wypisał** w logu (`✅ Raport zapisany: …`) i streść
 użytkownikowi: ile haseł pewnych, ile do sprawdzenia, jaki koszt z 30 dni tego dotyczy
 i **w których kampaniach** siedzi najwięcej do odzyskania. Przypomnij, że wykluczenia
 dodaje sam — skrypt niczego nie zmienia na koncie.
@@ -386,13 +386,13 @@ zostaje na nowe tematy.
 
 | Flaga | Znaczenie |
 |---|---|
-| `--account` | alias z `.claude/accounts.json` albo 10-cyfrowy customer ID (wymagane) |
+| `--account` | alias z `.claude/accounts.json`, nazwa konta z Google Ads albo 10-cyfrowy customer ID (wymagane) |
 | `--accounts-dir` | katalog, od którego szukamy `.claude/accounts.json` (domyślnie: bieżący) |
 | `--out` | folder raportu (domyślnie `Konta Google Ads/{alias}/Optymalizacja`) |
 | `--kontekst` | ścieżka do `kontekst.md` (domyślnie `Konta Google Ads/{alias}/Kontekst/kontekst.md`) |
 | `--typ` | `ecom` \| `leadgen` — nadpisuje `config.json`. Bez ustawienia skrypt wypisze WARN i zakłada leadgen — normalnie typ ustala KROK 1,5. |
 | `--cel-roas` | docelowy ROAS (ecom) — nadpisuje `targetRoas` z `config.json` |
-| `--open` | otwórz raport po wygenerowaniu (macOS) |
+| `--open` | otwórz raport po wygenerowaniu; później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>` |
 
 **Typ konta** ustala się w kolejności: flaga → `config.json` (`businessType`) →
 frontmatter `kontekst.md` (`typ:`). Bez żadnego z tych źródeł skrypt idzie leadgenem

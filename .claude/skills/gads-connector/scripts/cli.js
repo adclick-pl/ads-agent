@@ -80,7 +80,7 @@ import {
   addCampaignTextAssets,
 } from './mutator.js';
 import {
-  resolveAccount, loadAccounts, registryConflicts, findAccountsFile,
+  znajdzKonto, uzupelnijNazwy, loadAccounts, registryConflicts, findAccountsFile,
   registryPath, buildRegistryDraft, writeRegistry,
 } from './accounts.js';
 import { rowsToCsv, parseCsv } from './csv.js';
@@ -123,9 +123,10 @@ function parseUnderSelector(value) {
   return /^\d+$/.test(v) ? { filterId: v } : { productType: v };
 }
 
-function resolveTarget() {
+async function resolveTarget() {
   const selector = args.account || args.customer;
-  const rec = resolveAccount(selector);
+  // Registry first; an account it doesn't know is looked up by name in Google Ads.
+  const rec = await znajdzKonto(selector);
   if (rec) {
     return {
       customerId: rec.id,
@@ -135,7 +136,7 @@ function resolveTarget() {
     };
   }
   return {
-    customerId: selector, // may be undefined → falls back to config default
+    customerId: undefined, // no selector → falls back to config default
     loginCustomerId: args['login-customer-id'],
     timezone: undefined,
     name: undefined,
@@ -652,7 +653,8 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
                           podaj ad_id. --input=mapa.csv (kolumny jak w add-ads, bez final_url).
 
 Opcje:
-  --account=<nazwa|alias|ID>  Konto z accounts.json (nazwa/alias) LUB 10-cyfrowe ID.
+  --account=<nazwa|alias|ID>  Alias z accounts.json, nazwa konta w Google Ads (szukana na
+                              kontach tego loginu, gdy rejestr jej nie zna) LUB 10-cyfrowe ID.
   --customer=<ID|nazwa>       To samo co --account.
   --login-customer-id=<ID>    MCC nadrzędny (nadpisuje accounts.json / config).
   --days=<n>                  Zakres dni (domyślnie 30; liczony w strefie konta).
@@ -764,9 +766,12 @@ async function main() {
   const REGISTRY_ACTIONS = new Set(['init-accounts', 'check-accounts']);
   let target;
   try {
-    target = resolveTarget();
+    target = await resolveTarget();
   } catch (e) {
-    if (!REGISTRY_ACTIONS.has(action)) throw e;
+    if (!REGISTRY_ACTIONS.has(action)) {
+      console.error(`❌ ${e.message}`);
+      process.exit(1);
+    }
     target = { customerId: undefined, loginCustomerId: undefined, timezone: undefined, name: undefined };
   }
   const { customerId, loginCustomerId, timezone, name } = target;
@@ -828,7 +833,7 @@ async function main() {
           'Nazwa Konta': a.descriptive_name || 'Brak nazwy',
           'Typ': a.manager ? 'MCC Manager' : 'Klient Ads',
           Status: a.status,
-          'Login (MCC)': a.login_customer_id || '— bezpośrednio —',
+          'Login (MCC)': a.source === 'direct' ? '— bezpośrednio —' : a.login_customer_id,
         })));
         proposeRegistry(rows.filter((a) => !a.manager).length);
       }, 'list-accessible');
@@ -838,7 +843,9 @@ async function main() {
       // Bootstraps `.claude/accounts.json` from the accounts this login can reach.
       // Like every writing action here it SIMULATES by default; `--commit` writes.
       const file = args['accounts-file'] || registryPath();
-      const rows = await listAccessibleAccounts();
+      // Nameless accounts get the domain their ads point to — the same folder name
+      // the skills give them when run without a registry.
+      const rows = await uzupelnijNazwy(await listAccessibleAccounts());
       let existing = {};
       if (existsSync(file)) {
         try {
@@ -2077,8 +2084,9 @@ async function main() {
       process.exit(1);
     }
 
-    // Make the simulation impossible to mistake for a completed change.
-    if (isMutation && dryRun) {
+    // Make the simulation impossible to mistake for a completed change. Registry
+    // actions touch no account and print their own simulation notice.
+    if (isMutation && dryRun && !REGISTRY_ACTIONS.has(action)) {
       console.log(`\n🔒 SYMULACJA — nic nie zapisano na koncie ${name || customerId}.`);
       console.log(`   Aby zatwierdzić, powtórz tę samą komendę z flagą --commit (bez --dry-run).`);
     }

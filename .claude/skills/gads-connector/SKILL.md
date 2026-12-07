@@ -64,9 +64,13 @@ interface that needs no extra process and returns clean JSON with `--json`.
 
 ### Choosing the account
 
-Pass the target account with `--customer=<10-digit-ID>`. Optionally, users can
-keep an account registry at `.claude/accounts.json` (project root, gitignored —
-see `references/accounts.example.json`), and then refer to accounts by **name or alias**:
+Pass the target account with `--account=` — a 10-digit ID, an alias from the
+registry, or simply the **account name as it appears in Google Ads**. A name the
+registry doesn't know is looked up among the accounts this login can reach
+(`znajdzKonto` in `scripts/accounts.js`; skills use the same function), so a fresh
+install works by name from the first command. Several matches stop the run with the
+candidates. Optionally, users can keep an account registry at `.claude/accounts.json`
+(project root, gitignored — see `references/accounts.example.json`) for short aliases:
 
 ```bash
 node scripts/cli.js --list-accounts            # show the registry (names → IDs)
@@ -74,7 +78,7 @@ node scripts/cli.js --action=get-campaigns --account="Example Client One" --days
 ```
 
 When an account is resolved from the registry, its `login_customer_id` (MCC) and
-`timezone` are applied automatically. With no registry, just use raw IDs.
+`timezone` are applied automatically; an account found by name gets them from the API.
 
 **Creating the registry — `init-accounts`.** Typing dozens of accounts by hand is
 the reason most setups never get a registry at all:
@@ -92,9 +96,12 @@ safe to re-run after gaining access to new accounts.
 
 Two things it deliberately leaves to a human. It never writes `aliases`, because
 an unchecked short name is a wrong-account risk in a tool that changes budgets,
-and it never sets `default`. When two accounts produce the same key, or a name
-yields no readable key at all, **both are skipped and reported** rather than
-suffixed into `client2` — name those by hand.
+and it never sets `default`. One brand on several markets ("Zielony Ogród.pl",
+"Zielony Ogród.es") gets the market from the name in the key (`zielonyogrodpl`,
+`zielonyogrodes`); same names with no market get the last 4 digits of the account
+ID. An account with no usable name is named after the domain its ads (or PMax asset
+groups) point to, and as the last resort `konto` + the last 4 digits of its ID — no
+enabled client account is left out over its name.
 
 **Checking the registry — `check-accounts`.** Reports duplicated keys, ids and
 aliases, aliases shadowed by another entry's key or name, and multiple accounts

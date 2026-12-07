@@ -43,13 +43,14 @@ wstrzymuje albo zawęża dopasowanie, a nie wyklucza.
 
 ## KROK 1 — Ustal konto
 
-Alias z `.claude/accounts.json` albo 10-cyfrowy customer ID. „Wszystkie konta" → tryb
+Konto: alias z `.claude/accounts.json`, nazwa konta z Google Ads albo 10-cyfrowy customer ID (bez listy kont skrypt szuka konta po nazwie).
+„Wszystkie konta" → tryb
 `--all` (KROK 2a) — wtedy KROK 1,5 i 1,7 pomijasz: konto bez `businessType` w configu
 idzie jako leadgen, a raport zbiorczy to i tak tylko lista pewnych do wstrzymania.
-Jeśli użytkownik nie podał konta — zapytaj. Aliasy widać w rejestrze:
+Jeśli użytkownik nie podał konta — zapytaj: jedno konto (które?) czy wszystkie. Konta, które widzi login:
 
 ```bash
-node -e "const {loadAccounts}=require('./.claude/skills/gads-connector/scripts/accounts.js'); loadAccounts().forEach(a=>console.log(a.key,'—',a.name))"
+node .claude/skills/gads-connector/scripts/cli.js --action=list-accessible
 ```
 
 ## KROK 1,5 — Ustal typ konta (ecom / leadgen)
@@ -145,8 +146,9 @@ node .claude/skills/gads-przeglad-slow-kluczowych/scripts/przeglad-slow-kluczowy
   --account={alias} --open
 ```
 
-`--open` otwiera raport w przeglądarce (macOS). Bez tego otwórz **ścieżkę wypisaną
-w logu** — nazwa folderu klienta może różnić się od aliasu.
+`--open` otwiera raport w przeglądarce. Raport otwierasz później tylko przez
+`node .claude/skills/gads-przeglad-slow-kluczowych/scripts/otworz.js <plik>` ze **ścieżką wypisaną w logu** — nazwa
+folderu klienta może różnić się od aliasu.
 
 Konto bez słów kluczowych (same PMax / Shopping / DSA) kończy się komunikatem
 „nie ma czego audytować" i nie generuje pustego raportu.
@@ -167,7 +169,8 @@ Konto bez słów kluczowych (same PMax / Shopping / DSA) kończy się komunikate
 node .claude/skills/gads-przeglad-slow-kluczowych/scripts/przeglad-slow-kluczowych.js --all --open
 ```
 
-Bierze każde konto z `.claude/accounts.json` (bez konta menedżera), robi dla każdego
+Bierze każde konto z `.claude/accounts.json` (bez konta menedżera), a bez listy kont —
+wszystkie włączone konta loginu z Google Ads. Robi dla każdego
 pełny raport i CSV jak w KROK 2, a na końcu **raport zbiorczy HTML**
 `Konta Google Ads/_raporty/YYYY-MM-DD-slowa-kluczowe.html`. Raport zbiorczy jest
 zawsze w HTML — nie składaj go ręcznie w innym formacie.

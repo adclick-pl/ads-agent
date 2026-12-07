@@ -65,13 +65,14 @@ node "$CLI" --action=sync-exports
 
 ## Tokeny wygasające co 7 dni
 
-Jeśli `status` pokazuje „token wygaśnie …”, aplikacja OAuth w Google Cloud jest w trybie
-„Testing”. Napraw raz: Google Cloud Console → Google Auth Platform → Audience → **Publish app**
-(Branding wymaga nazwy, e-maila, strony głównej i polityki prywatności na autoryzowanej domenie;
-weryfikacji przez Google nie trzeba). Potem jedna, ostatnia autoryzacja każdego konta.
+Jeśli `status` pokazuje „token wygaśnie …”, aplikacja OAuth jest w trybie „Testing”
+(odbiorcy External). Tak zostaje — aplikacji nie publikujemy, bo publikacja wymaga strony
+głównej i polityki prywatności. Po wygaśnięciu konektor zgłasza `INVALID_GRANT` z gotową
+komendą `--action=auth … --account=<email>`: uruchom `listen` w tle, podaj użytkownikowi link,
+on klika. Aplikacja Internal (konto Google Workspace) tokenów nie wygasza.
 
-Token unieważniają też: zmiana hasła (tokeny z Gmailem), cofnięcie dostępu, 6 miesięcy bez użycia.
-Błąd konektora podaje wtedy gotową komendę `--action=auth … --account=<email>`.
+Tak samo postępujesz, gdy token unieważni zmiana hasła (tokeny z Gmailem), cofnięcie dostępu
+albo 6 miesięcy bez użycia.
 
 ## Użycie w kodzie
 

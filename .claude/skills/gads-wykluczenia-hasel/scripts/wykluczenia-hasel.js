@@ -26,14 +26,14 @@
  *   --kontekst      ścieżka do kontekst.md (domyślnie: Konta Google Ads/{alias}/Kontekst/kontekst.md)
  *   --typ           ecom | leadgen — nadpisuje config.json (bez tego: WARN + leadgen)
  *   --cel-roas      docelowy ROAS (ecom) — nadpisuje targetRoas z config.json
- *   --open          otwórz raport po wygenerowaniu (macOS)
+ *   --open          otwórz raport po wygenerowaniu (otworz.js)
  */
 
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'fs';
 import { join, isAbsolute, resolve, dirname } from 'path';
-import { execSync } from 'child_process';
+import { otworzRaport } from './otworz.js';
 
-import { runRawQuery, getSearchTerms, resolveAccount, accountSlug, clientsDir } from './connector.js';
+import { runRawQuery, domenaZReklam, getSearchTerms, znajdzKonto, accountSlug, clientsDir } from './connector.js';
 import { fmt, fmtMoney, setCurrency, getDates, formatDate } from './format.js';
 import {
     collectUncertainTerms, buildCampExclusionCandidates, withYearSignal, splitCandidatesByYear,
@@ -73,29 +73,25 @@ const CHANNEL_MAP = {
 // KONTO
 // ============================================================
 
-// Alias z `.claude/accounts.json` albo surowy customer ID. Nazwę i walutę dociągamy
+// Alias z rejestru, nazwa konta z Google Ads albo customer ID. Nazwę i walutę dociągamy
 // z API, gdy rejestr ich nie zna — nagłówek raportu i formatowanie kwot mają być
 // poprawne także dla konta podanego samym numerem.
 async function ustalKonto(selector, accountsDir) {
-    const cyfry = String(selector).replace(/\D/g, '');
-    const czyId = /^\d{10}$/.test(cyfry);
-    // ZAWSZE próbuj rejestru — `resolveAccount` znajduje wpis po `id`, aliasie, kluczu
-    // albo nazwie. Wcześniejszy warunek `czyId ? null : …` pomijał rejestr, gdy user
-    // podał ID; tracono wtedy zdefiniowany alias i folder klienta lądował z surową
-    // liczbą (`Konta Google Ads/1234567890/`) mimo że w rejestrze siedział sensowny slug.
-    const zRejestru = resolveAccount(selector, accountsDir);
-
-    if (!zRejestru && !czyId) {
-        console.error(`Konto „${selector}" nie znalezione w .claude/accounts.json (szukano od: ${accountsDir}).`);
-        console.error('Podaj alias z rejestru albo 10-cyfrowy customer ID.');
+    // Rejestr kont, a gdy go nie ma albo nie zna konta — konta Google Ads po nazwie
+    // (`znajdzKonto` w konektorze). Nieznana nazwa albo kilka trafień: koniec z listą kont.
+    let wskazane;
+    try {
+        wskazane = await znajdzKonto(selector, accountsDir);
+    } catch (e) {
+        console.error(e.message);
         process.exit(1);
     }
 
     const konto = {
-        id: zRejestru ? zRejestru.id : cyfry,
-        login_customer_id: zRejestru ? zRejestru.login_customer_id : undefined,
-        name: zRejestru?.name,
-        currency: zRejestru?.currency,
+        id: wskazane.id,
+        login_customer_id: wskazane.login_customer_id,
+        name: wskazane.name,
+        currency: wskazane.currency,
         // `key` ustawiamy niżej — po dociągnięciu nazwy z API, żeby dla kont spoza
         // rejestru dało się zbudować czytelny slug zamiast folderu-liczby.
     };
@@ -113,8 +109,8 @@ async function ustalKonto(selector, accountsDir) {
     // Klucz folderu — hierarchia od najczytelniejszego. Zasada: NIGDY surowe cyfry.
     // Jeśli żadne ze źródeł nie da sensownej nazwy → wyjście z sygnałem dla orchestratora
     // (SKILL.md: zapytaj usera przez AskUserQuestion, re-run z `--out="Konta Google Ads/<nazwa>/…"`).
-    let key = zRejestru?.key || accountSlug(konto.name, konto.id);
-    let zrodlo = zRejestru?.key ? 'rejestr' : (key ? 'nazwa konta z API' : null);
+    let key = wskazane.key || accountSlug(konto.name, konto.id);
+    let zrodlo = wskazane.key && !wskazane.zrodlo ? 'rejestr' : (key ? 'nazwa konta z API' : null);
     let urlKandydat = null;
     let brandKandydat = null;
     if (!key) {
@@ -140,7 +136,7 @@ async function ustalKonto(selector, accountsDir) {
         process.exit(78);
     }
     konto.key = key;
-    if (!zRejestru) {
+    if (zrodlo !== 'rejestr') {
         console.log(`   ↳ Folder klienta: "${key}" (źródło: ${zrodlo})`);
     }
     return konto;
@@ -151,28 +147,10 @@ async function ustalKonto(selector, accountsDir) {
 // się rozjechały, dopisanie konta do rejestru przemianowałoby folder i osierociło
 // wcześniejsze raporty.
 
-// Domena z URL reklam: `sklep.zielonyogrod.pl` → baseDomain `zielonyogrod`.
-async function urlHostname(account) {
-    try {
-        const rows = await runRawQuery(account.id,
-            "SELECT ad_group_ad.ad.final_urls FROM ad_group_ad WHERE ad_group_ad.status='ENABLED' LIMIT 20",
-            { loginCustomerId: account.login_customer_id });
-        const urls = rows.flatMap(r => r['ad_group_ad.ad.final_urls'] || []);
-        for (const u of urls) {
-            try {
-                const hostname = new URL(u).hostname.replace(/^www\./, '');
-                const parts = hostname.split('.').filter(Boolean);
-                if (parts.length < 2) continue;
-                const TLD = new Set(['pl', 'com', 'eu', 'net', 'org', 'es', 'de', 'uk', 'co', 'io', 'app', 'shop', 'store']);
-                let base = '';
-                for (let i = parts.length - 1; i >= 0; i--) {
-                    if (!TLD.has(parts[i])) { base = parts[i]; break; }
-                }
-                return { hostname, baseDomain: base };
-            } catch { /* nie-URL, pomijamy */ }
-        }
-    } catch { /* API padło */ }
-    return { hostname: null, baseDomain: '' };
+// Domena z URL reklam (także grup plików PMax): `sklep.zielonyogrod.pl` → baseDomain
+// `zielonyogrod`. Funkcja konektora — ta sama nazywa w nim konta bez nazwy w Google Ads.
+function urlHostname(account) {
+    return domenaZReklam(account.id, { loginCustomerId: account.login_customer_id });
 }
 
 // SŁOWA KLUCZOWE (nie nazwa!) kampanii Brand — nazwa marki jest najczęstszym tokenem
@@ -980,9 +958,7 @@ async function main() {
         console.log(`     ${dateStr}-wykluczenia-negatives.json i uruchom skrypt ponownie.`);
     }
 
-    if (args.open) {
-        try { execSync(`open "${outputPath}"`); } catch { /* nie-macOS albo brak GUI */ }
-    }
+    if (args.open) otworzRaport(outputPath);
 }
 
 main().catch(err => {

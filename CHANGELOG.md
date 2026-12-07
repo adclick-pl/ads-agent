@@ -7,6 +7,64 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ---
 
+## 2026-12-04
+
+### Zmiany
+
+- **Skill pyta, czy przejrzeć jedno konto, czy wszystkie** (`gads-przeglad-slow-kluczowych`),
+  gdy nie wskażesz konta.
+- **Konta jednej marki na kilku rynkach dostają osobne foldery** (`gads-connector`,
+  `--action=init-accounts` i skille bez listy kont). „Zielony Ogród.pl” i „Zielony
+  Ogród.es” trafiały pod jeden klucz, więc oba konta wypadały z listy z prośbą o ręczne
+  nazwanie. Teraz dostają rynek z nazwy: `zielonyogrodpl` i `zielonyogrodes`. Konta
+  o tej samej nazwie bez domeny dostają cztery ostatnie cyfry ID.
+  Konto bez nazwy w Google Ads nie wypada już z listy: folder dostaje nazwę od domeny,
+  na którą kierują jego reklamy (także w Performance Max), a gdy jej nie ma —
+  `konto` i cztery ostatnie cyfry ID.
+- **Skille działają od pierwszego uruchomienia, bez listy kont** (`gads-connector`,
+  `gads-wykluczenia-hasel`, `gads-przeglad-slow-kluczowych`). Wystarczy napisać nazwę
+  konta tak, jak jest w Google Ads (np. „Zielony Ogród”, wielkość liter i polskie znaki
+  bez znaczenia). Gdy konta nie ma na liście `.claude/accounts.json` albo listy jeszcze
+  nie ma, skill sam znajdzie je wśród kont Twojego loginu, łącznie z kontem menedżera
+  (MCC) i walutą. Gdy nazwa pasuje do kilku kont, Claude pokaże je i zapyta, o które
+  chodzi. Po przebiegu zaproponuje założenie listy kont — wtedy wystarczy krótka nazwa.
+  Tryb „wszystkie konta” (`gads-przeglad-slow-kluczowych --all`) bez listy kont bierze
+  wszystkie włączone konta Twojego loginu.
+- **Instalacja nie każe już publikować aplikacji OAuth** (`ONBOARDING.md`, `google-auth`).
+  Publikacja wymagała strony głównej i polityki prywatności, więc instalacja na niej stawała.
+  Aplikacja zostaje w trybie testowym. Konto Google z własną domeną (Google Workspace)
+  wybiera typ „Wewnętrzni” i logowanie nie wygasa. Przy koncie Gmail logowanie wygasa
+  co 7 dni: Claude poda wtedy link do ponownego zalogowania, wystarczy jedno kliknięcie.
+  Instrukcja ekranu zgody ma też polskie nazwy przycisków.
+- **Claude przy instalacji częściej proponuje pomoc** (`ONBOARDING.md`). Po każdym kroku
+  w panelu Google przypomina, że wystarczy wkleić zrzut ekranu, a pokaże, gdzie kliknąć.
+  Prowadzi po jednym ekranie naraz, z bezpośrednim linkiem i polskimi nazwami przycisków.
+
+### Poprawki
+
+- **Konta udostępnione bezpośrednio działają obok konta menedżera** (`gads-connector`).
+  Gdy masz konto menedżera (MCC) i do tego konto, do którego klient dodał Cię wprost,
+  zapytania o to konto kończyły się błędem „User doesn't have permission”. Lista kont
+  z `--action=list-accessible` i `init-accounts` wpisuje takiemu kontu jego własne ID
+  jako `login_customer_id`. Wpis zrobiony wcześniej bez tego pola: dopisz je ręcznie
+  albo poproś Claude'a.
+- **Logowanie do Google na Windows nie kończy się już awarią** (`google-auth`). Po
+  zatwierdzeniu zgody proces kończył się błędem `Assertion failed … async.c` (kod 127),
+  choć token był zapisany — wyglądało to na nieudaną instalację. Dotyczy logowania do
+  wszystkich usług (Google Ads, GA4, Search Console i pozostałych).
+- **Krok z poziomem dostępu do Google Ads API pasuje do obecnego panelu** (`ONBOARDING.md`).
+  Poziom dostępu i wniosek o wyższy są teraz pod przyciskiem „Zarządzaj” w ramce
+  „Poziomy dostępu”; instrukcja ma polskie i angielskie nazwy.
+- **`/feedback` na Windows przyjmuje długie zgłoszenia, także całą rozmowę** (`feedback`).
+  Zgłoszenie trafia do skryptu z pliku zamiast z terminala, gdzie długi tekst kończył się
+  błędem „Na wejściu nie ma poprawnego JSON-a”.
+- **Raporty HTML otwierają się w przeglądarce także na Windows** (`gads-przeglad-slow-kluczowych`,
+  `gads-wykluczenia-hasel`). Opcja `--open` działała tylko na macOS, a raport otwierany
+  inaczej trafiał czasem do Notatnika. Teraz raport otwiera się w przeglądarce domyślnej
+  na macOS, Windows i Linuksie.
+
+---
+
 ## 2026-12-03
 
 ### Zmiany
