@@ -214,6 +214,9 @@ node scripts/cli.js --action=add-label-exclusion --customer=1234567890 --asset-g
 # Exclude SPECIFIC products from a PMax asset group, without touching the feed
 node scripts/cli.js --action=add-item-exclusion --customer=1234567890 --asset-group=4455667788 --item-ids="sku-a,sku-b"
 
+# Remove item-id leaves a product-type node made redundant (the products stay, via the rest of the tree)
+node scripts/cli.js --action=remove-item-ids --customer=1234567890 --asset-group=4455667788 --item-ids="sku-a,sku-b"
+
 # Change a daily budget (standard currency, not micros)
 node scripts/cli.js --action=update-budget --customer=1234567890 --budget-id=111222333 --amount=150.00
 
@@ -289,6 +292,27 @@ node scripts/cli.js --action=add-item-exclusion --customer=1234567890 --asset-gr
 tree holds product types on more than one level: without it the action refuses and
 names the candidate subdivisions, because the same type means something different
 in each branch. With it, a missing type is added as a new leaf of that subdivision.
+
+### `remove-item-ids` — clearing an id list that a product type replaced
+
+An asset group built product by product (one included leaf per item id) keeps that
+list long after a product-type node started catching the same products. The list
+then only costs: every new product has to be added by hand, and a product the shop
+recategorises silently stays in. `remove-item-ids` removes the listed item-id leaves
+— included or excluded — and nothing else.
+
+Removing a leaf does not switch the product off. It falls through to the "everything
+else" sibling of that leaf and from there the rest of the tree decides. The dry-run
+says where each product lands (`skutki`), so you see before committing whether it
+keeps serving through the product type or drops out. Removing an EXCLUDED leaf lets
+the product back in the same way — check that its product type is already fixed in
+the feed, or it returns to the group.
+
+Refused, with nothing changed: an id that is a subdivision (a branch hangs below it),
+an id present in more than one branch without `--under=<id>`, a split that would be
+left with only its "everything else" child (collapse it in the UI), and a group that
+would include nothing afterwards. Snapshot before the commit (`--snapshot=`), dry-run
+validated by Google.
 
 ### `add-label-exclusion` — the one action that removes criteria
 
@@ -373,6 +397,15 @@ node scripts/cli.js --action=update-ad-group-audience --customer=1234567890 --ad
 # adding a language would narrow it.
 node scripts/cli.js --action=add-languages --customer=1234567890 --campaign=987654321,987654322 --languages=ru,uk
 
+# Replace a campaign's ad schedule (Search, PMax, Display…). The new schedule replaces the old
+# one as a whole: old entries are removed and new ones created in one request — Google refuses
+# hours that overlap the existing ones ("Czasy nie mogą się pokrywać"), so adding entries next
+# to the old ones fails. Entries may exist even when the UI shows none — the simulation lists
+# them. Days in English or Polish (pn..nd), minutes 00/15/30/45, "24:00" closes the day.
+# "always" removes the schedule. Bid modifiers of the old entries are lost (plan[].lostBidModifiers).
+node scripts/cli.js --action=set-ad-schedule --customer=1234567890 --campaign=987654321 --schedule="MON-FRI 00:00-24:00"
+node scripts/cli.js --action=set-ad-schedule --customer=1234567890 --campaign=987654321 --schedule="pn-pt 7:00-19:00; sb 9:00-14:00"
+
 # Switch off what Google generates on its own in a campaign (mostly PMax): Final URL expansion,
 # text, image and video generation. Aliases: url-expansion, text, image-extraction,
 # image-enhancement, image-design-versions, video-enhancement, video-vertical, video-shorter,
@@ -382,6 +415,13 @@ node scripts/cli.js --action=add-languages --customer=1234567890 --campaign=9876
 # On PMax, switches it does not accept (vertical / shorter videos, videos from other
 # assets, landing page preview) are skipped and listed in plan[].notApplicable.
 node scripts/cli.js --action=update-asset-automation --customer=1234567890 --campaign=987654321 --off=url-expansion,text,image-extraction
+
+# AI Max in a Search campaign: the campaign switch and, per ad group, search term matching.
+# Matching OFF in every keyword ad group keeps AI Max ON in the campaign (ready to take over
+# from Dynamic Search Ads) but inactive in practice. Without --ad-group: all ad groups of
+# --campaign. DSA ad groups are skipped (plan.notApplicable) — the setting does not apply.
+node scripts/cli.js --action=update-ai-max --customer=1234567890 --campaign=987654321 --search-term-matching=off
+node scripts/cli.js --action=update-ai-max --customer=1234567890 --campaign=987654321 --ai-max=off
 
 # Temporary offer without editing ads: campaign-level headlines (limit 3 enabled per campaign,
 # descriptions 2) — CSV columns: campaign_id,text[,field_type=HEADLINE|DESCRIPTION]

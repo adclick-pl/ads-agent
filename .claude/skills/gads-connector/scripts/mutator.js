@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { enums } from 'google-ads-api';
 import { getCustomer, unpackError } from './client.js';
 import { getKeywordsByCriteria, getCampaignBasics, getCampaignBiddingInfo, getBudgetById, getCurrentFinalUrls, getSitelinkLinkDetails, sitelinkLinkLevel, getExistingSitelinks, getAdGroupsByCampaign, getExistingKeywords, getExistingRsa, getExistingCallouts, getExistingStructuredSnippets, getExistingCallAssets, callAssetIdentity, getExistingPriceAssets, getExistingPromotions, promotionIdentity, getAdGroupAdsByAdIds, getAdGroupsByIds, getExistingYoutubeAssets, getExistingDemandGenAds, getExistingDemandGenProductAds, getExistingListingGroups, getAssetGroupsByIds, getAssetGroupsByCampaign, getListingFilterTree, LISTING_FILTER_TYPE_NAME, getAdGroupTargetingCriteria, getCampaignChannelTypes, getDemandGenChannelControls, getCallToActionAssets, getConversionActions, getConversionGoals, getExistingCampaigns, getBudgetsByName, COPYABLE_CRITERION_TYPES, runRawQuery } from './queries.js';
-import { checkBudgetChange, assertNotRemoval, validateFinalUrl, checkSitelinkTexts, checkKeywordText, checkAdGroupName, checkRsaTexts, checkCalloutText, checkStructuredSnippet, checkCallAsset, parseCallSchedule, normalizeCallReportingState, checkPriceOfferings, checkPromotion, PROMOTION_LIMITS, checkDemandGenAdTexts, checkDemandGenChannels, planDemandGenChannelChange, DEMAND_GEN_LIMITS, adTextLength, checkConversionAction, checkCampaignSpec, checkPmaxSpec, checkListingFilterFlip, checkLabelExclusion, checkItemExclusion, planCustomAudienceUrls, planNegativeRemoval, planAudienceSegmentAdd, planAudienceSegmentRemove, planCampaignLanguages, ASSET_AUTOMATION_ALIASES, PMAX_ASSET_AUTOMATION, resolveAssetAutomationTypes, planAssetAutomation, checkCampaignTextAsset, CAMPAIGN_TEXT_ASSET_LIMITS, isIsoDate } from './safety.js';
+import { checkBudgetChange, assertNotRemoval, validateFinalUrl, checkSitelinkTexts, checkKeywordText, checkAdGroupName, checkRsaTexts, checkCalloutText, checkStructuredSnippet, checkCallAsset, parseCallSchedule, normalizeCallReportingState, checkPriceOfferings, checkPromotion, PROMOTION_LIMITS, checkDemandGenAdTexts, checkDemandGenChannels, planDemandGenChannelChange, DEMAND_GEN_LIMITS, adTextLength, checkConversionAction, checkCampaignSpec, checkPmaxSpec, checkListingFilterFlip, checkLabelExclusion, checkItemExclusion, checkItemRemoval, planCustomAudienceUrls, planNegativeRemoval, planAudienceSegmentAdd, planAudienceSegmentRemove, planCampaignLanguages, planAdSchedule, formatScheduleEntry, ASSET_AUTOMATION_ALIASES, PMAX_ASSET_AUTOMATION, resolveAssetAutomationTypes, planAssetAutomation, planAiMax, checkCampaignTextAsset, CAMPAIGN_TEXT_ASSET_LIMITS, isIsoDate } from './safety.js';
 
 /**
  * Entity metadata for Final URL updates. Maps our short entity key to the
@@ -1398,6 +1398,101 @@ export async function addCampaignLanguages(customerId, campaignIds, languages, d
 }
 
 /**
+ * Replace the ad schedule of one or more campaigns (Search, PMax, Display, …).
+ * The old entries are removed and the new ones created in ONE request per
+ * campaign — Google refuses overlapping hours on the same day, so the change
+ * cannot be made by adding entries next to the old ones. Entries can exist in
+ * the account even when the Google Ads UI shows none (seen on paused PMax).
+ *
+ * @param {string} customerId
+ * @param {Array<string|number>} campaignIds
+ * @param {string} spec - "MON-FRI 00:00-24:00; SAT 10:00-14:00" (pn..nd also) or "always"
+ * @param {boolean} [dryRun=false]
+ * @param {string} [loginCustomerId]
+ * @returns {Promise<object>} Per-campaign plan (+ responses when written)
+ */
+export async function setCampaignAdSchedule(customerId, campaignIds, spec, dryRun = false, loginCustomerId) {
+  const cleanCustomerId = String(customerId).replace(/-/g, '');
+  const campIds = [...new Set((campaignIds || []).map((x) => String(x).replace(/[^0-9]/g, '')).filter(Boolean))];
+  if (!campIds.length) throw new Error('set-ad-schedule: wymaga --campaign=<ID[,ID]> oraz --schedule="MON-FRI 00:00-24:00" (albo "always").');
+  const check = planAdSchedule([], spec);
+  if (check.reasons.length) throw new Error(`set-ad-schedule: ${check.reasons.join(' ')}`);
+
+  const customer = getCustomer(cleanCustomerId, loginCustomerId);
+  const campRows = await customer.query(`
+    SELECT campaign.id, campaign.name
+    FROM campaign
+    WHERE campaign.id IN (${campIds.join(',')})
+  `);
+  const names = new Map(campRows.map((r) => [String(r.campaign.id), r.campaign.name]));
+  const unknown = campIds.filter((id) => !names.has(id));
+  if (unknown.length) throw new Error(`set-ad-schedule: nie znaleziono kampanii ${unknown.join(', ')} na koncie ${cleanCustomerId}.`);
+
+  const critRows = await customer.query(`
+    SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.bid_modifier,
+      campaign_criterion.ad_schedule.day_of_week, campaign_criterion.ad_schedule.start_hour,
+      campaign_criterion.ad_schedule.start_minute, campaign_criterion.ad_schedule.end_hour,
+      campaign_criterion.ad_schedule.end_minute
+    FROM campaign_criterion
+    WHERE campaign_criterion.type = 'AD_SCHEDULE'
+      AND campaign.id IN (${campIds.join(',')})
+  `);
+  // The API returns enums as numbers; the plan compares names.
+  const enumName = (e, v) => (typeof v === 'number' ? e[v] : v);
+  const current = new Map(campIds.map((id) => [id, []]));
+  for (const r of critRows) {
+    const s = r.campaign_criterion.ad_schedule || {};
+    current.get(String(r.campaign.id)).push({
+      resourceName: r.campaign_criterion.resource_name,
+      bid_modifier: r.campaign_criterion.bid_modifier,
+      day_of_week: enumName(enums.DayOfWeek, s.day_of_week),
+      start_hour: s.start_hour ?? 0,
+      start_minute: enumName(enums.MinuteOfHour, s.start_minute),
+      end_hour: s.end_hour ?? 0,
+      end_minute: enumName(enums.MinuteOfHour, s.end_minute),
+    });
+  }
+
+  const plan = [];
+  const batches = [];
+  for (const id of campIds) {
+    const now = current.get(id);
+    const p = planAdSchedule(now, spec);
+    plan.push({
+      campaignId: id,
+      campaign: names.get(id),
+      current: now.length ? now.map(formatScheduleEntry) : 'zawsze (brak harmonogramu)',
+      wanted: p.wanted.length ? p.wanted.map(formatScheduleEntry) : 'zawsze (brak harmonogramu)',
+      unchanged: p.unchanged || undefined,
+      lostBidModifiers: p.lostBidModifiers.length ? p.lostBidModifiers : undefined,
+    });
+    if (p.unchanged) continue;
+    batches.push([
+      ...now.map((t) => ({ entity: 'campaign_criterion', operation: 'remove', resource: t.resourceName })),
+      ...p.wanted.map((t) => ({
+        entity: 'campaign_criterion',
+        operation: 'create',
+        resource: { campaign: `customers/${cleanCustomerId}/campaigns/${id}`, ad_schedule: t },
+      })),
+    ]);
+  }
+  console.log(`[Mutator] ${dryRun ? '[DRY-RUN] ' : ''}Replacing ad schedule in ${batches.length} campaign(s)...`);
+
+  if (batches.length === 0) return { success: true, dryRun, changed: 0, plan };
+  if (dryRun) {
+    const v = await validateWithApi(customer, batches);
+    return { success: v.ok, dryRun: true, changed: batches.length, plan, apiValidated: v.ok, apiError: v.error };
+  }
+  try {
+    const responses = [];
+    for (const b of batches) responses.push(await customer.mutateResources(b));
+    return { success: true, dryRun: false, changed: batches.length, plan, responses };
+  } catch (error) {
+    throw new Error(`Failed to set ad schedule: ${unpackError(error)}`);
+  }
+}
+
+/**
  * Switch a campaign's asset automation on or off — Final URL expansion and the
  * text / image / video generation Google does on its own. The typical case is a
  * feed-only Performance Max that should serve only the products, with Google
@@ -1479,6 +1574,93 @@ export async function updateAssetAutomation(customerId, campaignIds, { on = [], 
     return { success: true, dryRun: false, toUpdate: mutations.length, plan, resourceNames: mutatedResourceNames(responses) };
   } catch (error) {
     throw new Error(`Failed to update asset automation: ${unpackError(error)}`);
+  }
+}
+
+/**
+ * AI Max for Search: the campaign switch and per-ad-group search term matching.
+ * Typical use: keep AI Max ON in the campaign (so it can replace Dynamic Search
+ * Ads later) but turn search term matching OFF in every keyword ad group, which
+ * makes it inactive in practice. Ad groups come from --ad-group, or — when only
+ * --campaign is given — every non-removed ad group of those campaigns.
+ *
+ * @param {string} customerId
+ * @param {{campaignIds?: string[], adGroupIds?: string[], aiMax?: 'on'|'off', searchTermMatching?: 'on'|'off'}} opts
+ * @param {boolean} [dryRun=false]
+ * @param {string} [loginCustomerId]
+ * @returns {Promise<object>} Plan (+ resource names when written)
+ */
+export async function updateAiMax(customerId, { campaignIds = [], adGroupIds = [], aiMax, searchTermMatching } = {}, dryRun = false, loginCustomerId) {
+  const cleanCustomerId = String(customerId).replace(/-/g, '');
+  const ids = (list) => [...new Set((list || []).map((x) => String(x).replace(/[^0-9]/g, '')).filter(Boolean))];
+  const campIds = ids(campaignIds);
+  const groupIds = ids(adGroupIds);
+  if (!aiMax && !searchTermMatching) throw new Error('update-ai-max: podaj --ai-max=on|off i/lub --search-term-matching=on|off.');
+  if (aiMax && !campIds.length) throw new Error('update-ai-max: --ai-max wymaga --campaign=<ID[,ID]>.');
+  if (searchTermMatching && !campIds.length && !groupIds.length) throw new Error('update-ai-max: --search-term-matching wymaga --ad-group=<ID[,ID]> albo --campaign=<ID[,ID]>.');
+
+  const customer = getCustomer(cleanCustomerId, loginCustomerId);
+  const enumName = (table, v) => (typeof v === 'number' ? table[v] : String(v));
+
+  let campaigns = [];
+  if (aiMax) {
+    const rows = await customer.query(`
+      SELECT campaign.id, campaign.name, campaign.advertising_channel_type, campaign.ai_max_setting.enable_ai_max
+      FROM campaign WHERE campaign.id IN (${campIds.join(',')})
+    `);
+    const missing = campIds.filter((id) => !rows.some((r) => String(r.campaign.id) === id));
+    if (missing.length) throw new Error(`update-ai-max: nie znaleziono kampanii ${missing.join(', ')} na koncie ${cleanCustomerId}.`);
+    const notSearch = rows.filter((r) => enumName(enums.AdvertisingChannelType, r.campaign.advertising_channel_type) !== 'SEARCH');
+    if (notSearch.length) throw new Error(`update-ai-max: AI Max dotyczy tylko kampanii w sieci wyszukiwania — ${notSearch.map((r) => r.campaign.name).join(', ')} nią nie jest.`);
+    campaigns = rows.map((r) => ({ id: String(r.campaign.id), name: r.campaign.name, enabled: !!r.campaign.ai_max_setting?.enable_ai_max }));
+  }
+
+  let adGroups = [];
+  if (searchTermMatching) {
+    const where = groupIds.length ? `ad_group.id IN (${groupIds.join(',')})` : `campaign.id IN (${campIds.join(',')})`;
+    const rows = await customer.query(`
+      SELECT ad_group.id, ad_group.name, ad_group.type, campaign.name, ad_group.ai_max_ad_group_setting.disable_search_term_matching
+      FROM ad_group WHERE ${where} AND ad_group.status != 'REMOVED'
+    `);
+    if (groupIds.length) {
+      const missing = groupIds.filter((id) => !rows.some((r) => String(r.ad_group.id) === id));
+      if (missing.length) throw new Error(`update-ai-max: nie znaleziono grup reklam ${missing.join(', ')} na koncie ${cleanCustomerId}.`);
+    }
+    adGroups = rows.map((r) => ({
+      id: String(r.ad_group.id),
+      name: r.ad_group.name,
+      campaign: r.campaign.name,
+      type: enumName(enums.AdGroupType, r.ad_group.type),
+      disabled: !!r.ad_group.ai_max_ad_group_setting?.disable_search_term_matching,
+    }));
+  }
+
+  const plan = planAiMax(campaigns, adGroups, { aiMax, searchTermMatching });
+  const mutations = [
+    ...plan.campaignChanges.map((c) => ({
+      entity: 'campaign',
+      operation: 'update',
+      resource: { resource_name: `customers/${cleanCustomerId}/campaigns/${c.campaignId}`, ai_max_setting: { enable_ai_max: c.enableAiMax.to } },
+    })),
+    ...plan.adGroupChanges.map((g) => ({
+      entity: 'ad_group',
+      operation: 'update',
+      resource: { resource_name: `customers/${cleanCustomerId}/adGroups/${g.adGroupId}`, ai_max_ad_group_setting: { disable_search_term_matching: g.searchTermMatching.to === 'off' } },
+    })),
+  ];
+  console.log(`[Mutator] ${dryRun ? '[DRY-RUN] ' : ''}AI Max: ${plan.campaignChanges.length} campaign(s), ${plan.adGroupChanges.length} ad group(s) to update...`);
+
+  if (mutations.length === 0) return { success: true, dryRun, toUpdate: 0, plan };
+  if (dryRun) {
+    const check = await validateWithApi(customer, chunk(mutations));
+    return { success: check.ok, dryRun: true, toUpdate: mutations.length, plan, apiValidated: check.ok, apiError: check.error };
+  }
+  try {
+    const responses = [];
+    for (const part of chunk(mutations)) responses.push(await customer.mutateResources(part));
+    return { success: true, dryRun: false, toUpdate: mutations.length, plan, resourceNames: mutatedResourceNames(responses) };
+  } catch (error) {
+    throw new Error(`Failed to update AI Max: ${unpackError(error)}`);
   }
 }
 
@@ -6654,4 +6836,83 @@ export async function addItemExclusion(customerId, assetGroupId, itemIds, dryRun
   const changed = wynik?.mutate_operation_responses?.length ?? mutations.length;
   console.log(`[Mutator] ✓ ${assetGroupName}: gotowe (${changed} operacji).`);
   return { success: true, dryRun: false, changed, removed, created, snapshot, warning, ...base };
+}
+
+/**
+ * Usuń wskazane liście product_item_id z drzewa jednej grupy plików PMax.
+ *
+ * Sprzątanie list ID, które przestały być potrzebne — typowo gdy grupa była
+ * budowana po ID, a potem dostała węzeł typu produktu, który łapie te same
+ * produkty. Usunięty liść nie wyłącza produktu: produkt spada do „wszystko inne"
+ * obok i dalej decyduje reszta drzewa. Gdzie dokładnie — mówi `skutki` w symulacji.
+ *
+ * @param {string} customerId
+ * @param {string|number} assetGroupId
+ * @param {string[]} itemIds
+ * @param {boolean} [dryRun=false]
+ * @param {string} [loginCustomerId]
+ * @param {{snapshotPath?: string|null, under?: {filterId?: string, productType?: string}}} [opts]
+ * @returns {Promise<object>} plan (symulacja walidowana przez Google) albo wynik zapisu
+ */
+export async function removeItemIds(customerId, assetGroupId, itemIds, dryRun = false, loginCustomerId, opts = {}) {
+  const cleanCustomerId = String(customerId).replace(/-/g, '');
+  const cleanAssetGroupId = String(assetGroupId ?? '').replace(/[^0-9]/g, '');
+  if (!cleanAssetGroupId) throw new Error('remove-item-ids wymaga --asset-group=<ID grupy plików>.');
+
+  const tree = inferCatchAllDimensions(await getListingFilterTree(cleanCustomerId, cleanAssetGroupId, { loginCustomerId }));
+  let under = null;
+  if (opts.under) {
+    const wybor = selectListingFilterNode(tree, opts.under);
+    if (wybor.error) throw new Error(`🛑 --under: ${wybor.error}`);
+    under = wybor.node;
+  }
+  const plan = checkItemRemoval(tree, itemIds, { under });
+  if (!plan.ok) throw new Error(`🛑 ${plan.reason}`);
+
+  const assetGroupName = (tree[0] && tree[0].assetGroupName) || '';
+  const base = {
+    assetGroupId: cleanAssetGroupId,
+    assetGroupName,
+    ...(under ? { under: `${under.id} (${under.dimension.label})` } : {}),
+    nodesBefore: tree.length,
+    doUsuniecia: plan.doUsuniecia.length,
+    brakWDrzewie: plan.brak,
+    skutki: plan.skutki,
+  };
+
+  if (!plan.doUsuniecia.length) {
+    console.log(`[Mutator] ${assetGroupName}: żadnego z podanych ID nie ma w drzewie — nic do zrobienia.`);
+    return { success: true, dryRun, changed: 0, noop: true, ...base };
+  }
+
+  const mutations = plan.doUsuniecia.map((n) => ({
+    entity: 'AssetGroupListingGroupFilter', operation: 'remove', resource: n.resourceName,
+  }));
+  if (mutations.length > MUTATE_CHUNK) {
+    throw new Error(`🛑 To ${mutations.length} operacji, a jedno żądanie mieści ${MUTATE_CHUNK}. Podziel listę ID na mniejsze partie.`);
+  }
+
+  console.log(`[Mutator] ${dryRun ? '[DRY-RUN] ' : ''}${assetGroupName}: usuwam ${mutations.length} węzłów ID produktu...`);
+  const customer = getCustomer(cleanCustomerId, loginCustomerId);
+
+  if (dryRun) {
+    const check = await validateWithApi(customer, [mutations]);
+    return { success: check.ok, dryRun: true, ...base, googleValidation: check.ok ? 'OK' : `ODRZUCONE: ${check.error}` };
+  }
+
+  // Snapshot PRZED mutacją — jedyna droga powrotu do poprzedniego kształtu drzewa.
+  let snapshot = null;
+  if (opts.snapshotPath) {
+    writeFileSync(opts.snapshotPath, JSON.stringify({
+      customerId: cleanCustomerId, assetGroupId: cleanAssetGroupId, assetGroupName,
+      savedAt: new Date().toISOString(), tree,
+    }, null, 1));
+    snapshot = opts.snapshotPath;
+    console.log(`[Mutator] Snapshot drzewa sprzed zmiany: ${snapshot}`);
+  }
+
+  const wynik = await customer.mutateResources(mutations);
+  const changed = wynik?.mutate_operation_responses?.length ?? mutations.length;
+  console.log(`[Mutator] ✓ ${assetGroupName}: usunięte ${changed} węzłów.`);
+  return { success: true, dryRun: false, changed, snapshot, ...base };
 }

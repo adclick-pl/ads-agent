@@ -71,12 +71,15 @@ import {
   syncListingTypes,
   addLabelExclusion,
   addItemExclusion,
+  removeItemIds,
   updateCustomAudienceUrls,
   createCustomAudience,
   addAudienceSegmentsToAssetGroup,
   updateAdGroupAudienceSegments,
   addCampaignLanguages,
+  setCampaignAdSchedule,
   updateAssetAutomation,
+  updateAiMax,
   addCampaignTextAssets,
 } from './mutator.js';
 import {
@@ -397,8 +400,8 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
                           albo PRZEBUDOWĘ: etykieta staje się pierwszym podziałem, całe
                           obecne drzewo zjeżdża pod jej gałąź „wszystko inne", a jej
                           głębsze podziały znikają. Zakres kierowania zostaje ten sam.
-                          Jedna z trzech akcji, które usuwają kryteria (obok
-                          add-item-exclusion i sync-listing-types) — wolno im,
+                          Jedna z akcji, które usuwają kryteria (obok
+                          add-item-exclusion, sync-listing-types i remove-item-ids) — wolno im,
                           bo drzewo filtrów to sama konfiguracja kierowania, a przed
                           zmianą leci snapshot (--snapshot=plik.json, domyślnie
                           listing-tree-<ID>-<data>.json w katalogu roboczym).
@@ -428,6 +431,17 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
                           Usuwa kryteria na tych samych zasadach co
                           add-label-exclusion (snapshot przed zmianą: --snapshot=).
                           Symulacja jest walidowana przez Google (validate_only).
+  remove-item-ids         USUWA wskazane liście ID produktu (włączone albo
+                          wykluczone) z drzewa grupy plików PMax — sprzątanie list
+                          ID, które zastąpił węzeł typu produktu. Produkt nie znika
+                          z kampanii: spada do „wszystko inne" obok i dalej decyduje
+                          reszta drzewa — symulacja pokazuje to per ID (pole skutki).
+                          --asset-group=<ID> + --item-ids="id1,id2" albo --input=plik.csv
+                          (kolumna item_ids); --under=<id> gdy to samo ID jest w kilku
+                          gałęziach. Usuwa tylko liście, nigdy podziały; odmawia, gdy
+                          pod podziałem zostałoby samo „wszystko inne" albo gdy grupa
+                          przestałaby cokolwiek wyświetlać. Snapshot przed zmianą
+                          (--snapshot=), symulacja walidowana przez Google.
   update-budget           Zmiana budżetu dziennego (--budget-id, --amount).
                           SafetyLimits blokuje skok > ${DEFAULT_MAX_BUDGET_CHANGE_PCT}% — użyj --force, by wymusić.
   update-bidding          Zmiana STRATEGII STAWEK istniejącej kampanii.
@@ -474,11 +488,22 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
   add-languages           Dodaje języki do kampanii (--campaign=<ID[,ID]> --languages=ru,uk
                           albo ID 1031,1036). Kampanię kierowaną na wszystkie języki pomija —
                           dodanie języka by ją zawęziło.
+  set-ad-schedule         Zastępuje harmonogram reklam kampanii (--campaign=<ID[,ID]>
+                          --schedule="MON-FRI 00:00-24:00; SAT 10:00-14:00", dni też pn..nd;
+                          "always" = bez ograniczeń). Stare wpisy usuwa i tworzy nowe
+                          w jednym żądaniu — Google nie przyjmie godzin nachodzących na
+                          stare. Symulacja pokazuje harmonogram przed i po oraz korekty
+                          stawek, które przepadną.
   update-asset-automation Włącza/wyłącza automatyzacje kampanii (głównie PMax): --campaign=<ID[,ID]>
                           --off=<…> i/lub --on=<…>. Przełączniki: url-expansion (rozwijanie
                           końcowego URL), text, image-extraction, image-enhancement,
                           image-design-versions, video-enhancement, video-vertical, video-shorter,
                           video-from-assets, landing-page-preview, all (albo pełna nazwa enuma).
+  update-ai-max           AI Max w kampanii Search: --ai-max=on|off (wymaga --campaign=<ID[,ID]>)
+                          i/lub --search-term-matching=on|off dla grup (--ad-group=<ID[,ID]> albo
+                          wszystkie grupy z --campaign). Dopasowanie off we wszystkich grupach ze
+                          słowami = AI Max włączony w kampanii, ale w praktyce nieaktywny.
+                          Grupy DSA pomija (ustawienie ich nie dotyczy).
   update-ad-url           Zmiana Final URL reklamy (RSA). Pojedynczo: --ad=<adId> --url=<...>;
                           wsadowo: --input=mapa.csv (kolumny: id,final_url).
   update-keyword-url      Zmiana Final URL słowa kluczowego (override). Pojedynczo:
@@ -1229,8 +1254,8 @@ async function main() {
       console.log(JSON.stringify(result, null, 2));
     }
 
-    else if (action === 'add-item-exclusion') {
-      if (!args['asset-group']) throw new Error('add-item-exclusion wymaga --asset-group=<ID grupy plików>.');
+    else if (action === 'add-item-exclusion' || action === 'remove-item-ids') {
+      if (!args['asset-group']) throw new Error(`${action} wymaga --asset-group=<ID grupy plików>.`);
       // ID mogą przyjść z flagi albo z CSV audytu produktów, gdzie jedna komórka
       // trzyma wszystkie warianty produktu. Rozdzielamy po spacji, przecinku i "|".
       let itemIds = [];
@@ -1242,12 +1267,13 @@ async function main() {
       }
       itemIds = itemIds.map((v) => v.trim()).filter(Boolean);
       if (!itemIds.length) {
-        throw new Error('add-item-exclusion wymaga --item-ids="id1,id2" albo --input=plik.csv (kolumna item_ids).');
+        throw new Error(`${action} wymaga --item-ids="id1,id2" albo --input=plik.csv (kolumna item_ids).`);
       }
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const snapshotPath = dryRun ? null
         : path.resolve(args.snapshot || `listing-tree-${String(args['asset-group']).replace(/[^0-9]/g, '')}-${stamp}.json`);
-      const result = await addItemExclusion(
+      const run = action === 'remove-item-ids' ? removeItemIds : addItemExclusion;
+      const result = await run(
         customerId, args['asset-group'], itemIds, dryRun, loginCustomerId,
         { snapshotPath, under: parseUnderSelector(args.under) },
       );
@@ -1359,6 +1385,15 @@ async function main() {
       console.log(JSON.stringify(result, null, 2));
     }
 
+    else if (action === 'set-ad-schedule') {
+      const campaignIds = String(args.campaign ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      if (campaignIds.length === 0 || !args.schedule || args.schedule === true) {
+        throw new Error('set-ad-schedule requires --campaign=<ID[,ID]> and --schedule="MON-FRI 00:00-24:00" (or "always")');
+      }
+      const result = await setCampaignAdSchedule(customerId, campaignIds, String(args.schedule), dryRun, loginCustomerId);
+      console.log(JSON.stringify(result, null, 2));
+    }
+
     else if (action === 'update-asset-automation') {
       const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
       const campaignIds = list(args.campaign);
@@ -1366,6 +1401,18 @@ async function main() {
         throw new Error('update-asset-automation requires --campaign=<ID[,ID]> and --off=<…> and/or --on=<…> (e.g. --off=url-expansion,text)');
       }
       const result = await updateAssetAutomation(customerId, campaignIds, { on: list(args.on), off: list(args.off) }, dryRun, loginCustomerId);
+      console.log(JSON.stringify(result, null, 2));
+    }
+
+    else if (action === 'update-ai-max') {
+      const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const lower = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : undefined);
+      const result = await updateAiMax(customerId, {
+        campaignIds: list(args.campaign),
+        adGroupIds: list(args['ad-group']),
+        aiMax: lower(args['ai-max']),
+        searchTermMatching: lower(args['search-term-matching']),
+      }, dryRun, loginCustomerId);
       console.log(JSON.stringify(result, null, 2));
     }
 

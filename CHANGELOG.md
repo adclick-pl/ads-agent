@@ -7,6 +7,30 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ---
 
+## 2026-12-08
+
+### Nowe
+
+- **Harmonogram reklam kampanii** (`gads-connector`, `--action=set-ad-schedule`).
+  Zastępuje cały harmonogram kampanii nowym, np. `--schedule="pn-pt 00:00-24:00"`.
+  Google nie pozwala dodać godzin, które nachodzą na już ustawione („Czasy nie mogą się
+  pokrywać”), więc akcja usuwa stare wpisy i tworzy nowe w jednym żądaniu. Symulacja
+  pokazuje harmonogram przed i po — także wpisy, których panel czasem nie wyświetla —
+  oraz korekty stawek, które przepadną. `always` zdejmuje harmonogram.
+
+- **Usuwanie listy ID produktów z grupy plików PMax** (`gads-connector`,
+  `--action=remove-item-ids`). Grupa budowana kiedyś produkt po produkcie trzyma listę
+  ID nawet wtedy, gdy te same produkty łapie już typ produktu — a nowe produkty trzeba
+  wtedy dopisywać ręcznie. Akcja usuwa wskazane ID z drzewa filtrów. Produkty nie
+  znikają z kampanii: symulacja pokazuje przy każdym ID, czy dalej wejdzie przez typ
+  produktu. Usuwa tylko pojedyncze ID, nigdy całe gałęzie; przed zapisem robi kopię drzewa.
+
+- **AI Max w kampaniach Search** (`gads-connector`, `--action=update-ai-max`). Włącza
+  albo wyłącza AI Max w kampanii i dopasowanie wyszukiwanych haseł w grupach reklam.
+  Można zostawić AI Max włączony w kampanii, a wyłączyć dopasowanie we wszystkich
+  grupach ze słowami kluczowymi — wtedy w praktyce nie działa, a kampania jest gotowa,
+  żeby AI Max zastąpił reklamy dynamiczne (DSA). Jak każdy zapis: najpierw symulacja.
+
 ## 2026-12-04
 
 ### Zmiany

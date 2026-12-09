@@ -442,6 +442,110 @@ function checkItemExclusionUnder(tree, ids, under, no) {
 }
 
 /**
+ * Decide whether listed product_item_id leaves can be removed from one asset group.
+ *
+ * Removing a leaf does not "turn the product off": the product falls through to the
+ * "everything else" sibling of that leaf and from there to whatever the rest of the
+ * tree says. That is the point of the action — an id list made redundant by a
+ * product-type node can go, and the product keeps serving through the type. So the
+ * verdict carries, per leaf, where the product lands afterwards; the dry-run shows it.
+ *
+ * Refuses rather than guesses:
+ *   - an id that is a SUBDIVISION (a whole branch hangs below it),
+ *   - an id present in more than one branch without `under` (it means something
+ *     different in each),
+ *   - a split that would be left with nothing but its "everything else" child,
+ *   - a tree that would no longer include anything.
+ *
+ * Pure, like the other listing checks: `tree` is `getListingFilterTree` after
+ * `inferCatchAllDimensions`.
+ *
+ * @param {Array<object>} tree
+ * @param {string[]} itemIds
+ * @param {{under?: object|null}} [opts] - the item-id split to remove from
+ * @returns {{ok: boolean, reason: string|null, doUsuniecia: object[], brak: string[], skutki: object[]}}
+ */
+export function checkItemRemoval(tree, itemIds, opts = {}) {
+  const no = (reason) => ({ ok: false, reason, doUsuniecia: [], brak: [], skutki: [] });
+  const isItemNode = (n) => n?.dimension?.kind === 'product_item_id';
+  const wartosc = (n) => String(n?.dimension?.value ?? '').toLowerCase();
+
+  const ids = [...new Set((Array.isArray(itemIds) ? itemIds : [])
+    .map((v) => String(v ?? '').trim().toLowerCase())
+    .filter(Boolean))];
+  if (!ids.length) return no('Podaj ID produktów: --item-ids="id1,id2" albo --input=plik.csv (kolumna item_ids).');
+  if (!Array.isArray(tree) || tree.length === 0) {
+    return no('Ta grupa plików nie ma drzewa filtrów (albo nie istnieje / jest usunięta). Nic nie zmieniono.');
+  }
+
+  let kandydaci = tree.filter((n) => isItemNode(n) && n.dimension.value !== null);
+  if (opts.under) {
+    const under = opts.under;
+    const kids = tree.filter((n) => n.parentResourceName === under.resourceName);
+    if (under.type !== SUBDIVISION || !kids.some((n) => isItemNode(n))) {
+      return no(`--under musi wskazywać podział po ID produktu, a węzeł ${under.id} (${under.dimension?.label ?? '?'}) nim nie jest.`);
+    }
+    kandydaci = kandydaci.filter((n) => n.parentResourceName === under.resourceName);
+  }
+
+  const byId = new Map();
+  for (const n of kandydaci) {
+    const k = wartosc(n);
+    if (!byId.has(k)) byId.set(k, []);
+    byId.get(k).push(n);
+  }
+
+  const doUsuniecia = [];
+  const brak = [];
+  for (const id of ids) {
+    const hits = byId.get(id) || [];
+    if (!hits.length) { brak.push(id); continue; }
+    if (hits.length > 1) {
+      return no(
+        `ID "${id}" występuje w ${hits.length} gałęziach drzewa — w każdej znaczy co innego. `
+        + `Wskaż podział przez --under=<id>. Węzły: ${hits.map((n) => n.id).join(', ')}. Nic nie zmieniono.`
+      );
+    }
+    if (hits[0].type === SUBDIVISION) {
+      return no(`ID "${id}" to PODZIAŁ (węzeł ${hits[0].id}) — pod nim wisi cała gałąź. Connector usuwa tylko liście. Nic nie zmieniono.`);
+    }
+    doUsuniecia.push(hits[0]);
+  }
+
+  const removed = new Set(doUsuniecia.map((n) => n.resourceName));
+  const byRn = new Map(tree.map((n) => [n.resourceName, n]));
+  const catchAllOf = new Map();
+  for (const parentRn of new Set(doUsuniecia.map((n) => n.parentResourceName))) {
+    const parent = byRn.get(parentRn);
+    const opis = parent ? `podziałem ${parent.id} (${parent.dimension?.label ?? '?'})` : 'podziałem';
+    const zostaje = tree.filter((n) => n.parentResourceName === parentRn && !removed.has(n.resourceName));
+    const catchAll = zostaje.find((n) => n.dimension?.value === null || n.dimension?.value === undefined);
+    if (!catchAll) return no(`Pod ${opis} nie ma węzła „wszystko inne" — odczyt drzewa jest niepełny. Nic nie zmieniono.`);
+    if (zostaje.length === 1) {
+      return no(
+        `Pod ${opis} zostałoby samo „wszystko inne" — taki podział trzeba zwinąć w panelu `
+        + '(albo zostaw na liście przynajmniej jedno ID). Nic nie zmieniono.'
+      );
+    }
+    catchAllOf.set(parentRn, catchAll);
+  }
+
+  if (doUsuniecia.length && !tree.some((n) => n.type === UNIT_INCLUDED && !removed.has(n.resourceName))) {
+    return no('Po tej zmianie w grupie plików nie zostaje ani jeden włączony węzeł — przestałaby cokolwiek wyświetlać. Nic nie zmieniono.');
+  }
+
+  const skutki = doUsuniecia.map((n) => {
+    const ca = catchAllOf.get(n.parentResourceName);
+    const dalej = ca.type === SUBDIVISION
+      ? `dalej decyduje podział ${ca.id} („wszystko inne")`
+      : (ca.type === UNIT_INCLUDED ? 'włączony przez „wszystko inne"' : 'wykluczony przez „wszystko inne"');
+    return { id: wartosc(n), filterId: n.id, bylo: n.typeName, po: dalej };
+  });
+
+  return { ok: true, reason: null, doUsuniecia, brak, skutki };
+}
+
+/**
  * Percentage change from `current` to `next`.
  * Returns Infinity when there is no usable baseline (current unknown/<=0) but a
  * positive new value is requested — i.e. we can't verify the change, so callers
@@ -1580,6 +1684,60 @@ export function planCampaignLanguages(currentIds = [], wantedIds = []) {
   };
 }
 
+const MINUTE_VALUE = { ZERO: 0, FIFTEEN: 15, THIRTY: 30, FORTY_FIVE: 45 };
+
+/** "MONDAY 00:00-24:00" — one ad schedule entry in a readable form. */
+export function formatScheduleEntry(t) {
+  const hm = (h, m) => `${String(h).padStart(2, '0')}:${String(MINUTE_VALUE[m] ?? 0).padStart(2, '0')}`;
+  return `${t.day_of_week} ${hm(t.start_hour, t.start_minute)}-${hm(t.end_hour, t.end_minute)}`;
+}
+
+/**
+ * Plan replacing a campaign's ad schedule. The new schedule REPLACES the old one
+ * as a whole — Google refuses entries that overlap on the same day, so adding
+ * "MON 00:00-24:00" next to an existing "MON 07:00-18:00" fails; removing and
+ * creating in one request is the only way to change hours.
+ *
+ * `spec` uses the call-asset format ("MON-FRI 00:00-24:00; SAT 10:00-14:00",
+ * Polish day codes work too). "always" removes every entry — the campaign then
+ * serves all day, every day. Entries with a bid modifier lose it on replacement;
+ * those are listed in `lostBidModifiers` so the simulation shows it.
+ *
+ * @param {Array<object>} current - entries now on the campaign (day_of_week, start_hour, start_minute, end_hour, end_minute, bid_modifier)
+ * @param {string} spec
+ * @returns {{wanted: object[], toRemove: number, unchanged: boolean, lostBidModifiers: string[], reasons: string[]}}
+ */
+export function planAdSchedule(current = [], spec) {
+  const raw = String(spec ?? '').trim();
+  const reasons = [];
+  let wanted = [];
+  if (!raw) {
+    reasons.push('Pusty harmonogram — podaj np. "MON-FRI 00:00-24:00" albo "always" (bez ograniczeń).');
+  } else if (raw.toLowerCase() !== 'always') {
+    const parsed = parseCallSchedule(raw);
+    reasons.push(...parsed.reasons);
+    wanted = parsed.targets;
+    const minutes = (h, m) => h * 60 + (MINUTE_VALUE[m] ?? 0);
+    for (const day of new Set(wanted.map((t) => t.day_of_week))) {
+      const spans = wanted.filter((t) => t.day_of_week === day)
+        .map((t) => [minutes(t.start_hour, t.start_minute), minutes(t.end_hour, t.end_minute)])
+        .sort((a, b) => a[0] - b[0]);
+      for (let i = 1; i < spans.length; i++) {
+        if (spans[i][0] < spans[i - 1][1]) { reasons.push(`Godziny w dniu ${day} nachodzą na siebie — Google tego nie przyjmie.`); break; }
+      }
+      if (spans.length > 6) reasons.push(`Dzień ${day} ma ${spans.length} przedziałów (limit Google: 6).`);
+    }
+  }
+  const key = (t) => formatScheduleEntry(t);
+  const now = current.map(key).sort();
+  const next = wanted.map(key).sort();
+  const unchanged = now.length === next.length && now.every((k, i) => k === next[i]);
+  const lostBidModifiers = current
+    .filter((t) => t.bid_modifier != null && t.bid_modifier !== 0 && t.bid_modifier !== 1)
+    .map((t) => `${key(t)} (×${t.bid_modifier})`);
+  return { wanted, toRemove: current.length, unchanged, lostBidModifiers: unchanged ? [] : lostBidModifiers, reasons };
+}
+
 /**
  * Short names for the "let Google generate it" switches of a campaign
  * (`campaign.asset_automation_settings`) — Final URL expansion, text, image and
@@ -1667,6 +1825,54 @@ export function planAssetAutomation(current = {}, wanted = {}, allowed) {
     asset_automation_status: status,
   }));
   return { settings, changes, unchanged, notApplicable };
+}
+
+/**
+ * Plan AI Max changes for Search campaigns: the campaign switch
+ * (`ai_max_setting.enable_ai_max`) and, per ad group, search term matching
+ * (`ai_max_ad_group_setting.disable_search_term_matching`).
+ *
+ * The two levels are independent on purpose. AI Max can stay ON in the campaign
+ * (ready to take over from Dynamic Search Ads) while every keyword ad group has
+ * search term matching OFF, so in practice nothing expands beyond the keywords.
+ *
+ * Only SEARCH_STANDARD ad groups carry the ad-group setting — DSA and other
+ * types are listed in `notApplicable`, never sent. A setting the API returns
+ * empty counts as Google's default: matching ON (disable = false).
+ *
+ * @param {Array<{id:string,name:string,enabled:boolean}>} campaigns
+ * @param {Array<{id:string,name:string,campaign:string,type:string,disabled:boolean}>} adGroups
+ * @param {{aiMax?: 'on'|'off', searchTermMatching?: 'on'|'off'}} wanted
+ * @returns {{campaignChanges: Array<object>, adGroupChanges: Array<object>, unchanged: string[], notApplicable: string[]}}
+ */
+export function planAiMax(campaigns = [], adGroups = [], { aiMax, searchTermMatching } = {}) {
+  const valid = (v) => v === undefined || v === 'on' || v === 'off';
+  if (!valid(aiMax) || !valid(searchTermMatching)) {
+    throw new Error('update-ai-max: --ai-max i --search-term-matching przyjmują tylko on albo off.');
+  }
+  const campaignChanges = [];
+  const adGroupChanges = [];
+  const unchanged = [];
+  const notApplicable = [];
+  if (aiMax) {
+    const to = aiMax === 'on';
+    for (const c of campaigns) {
+      if (!!c.enabled === to) unchanged.push(`kampania ${c.name}: AI Max już ${aiMax}`);
+      else campaignChanges.push({ campaignId: c.id, campaign: c.name, enableAiMax: { from: !!c.enabled, to } });
+    }
+  }
+  if (searchTermMatching) {
+    const disable = searchTermMatching === 'off';
+    for (const g of adGroups) {
+      if (g.type !== 'SEARCH_STANDARD') {
+        notApplicable.push(`${g.campaign} > ${g.name} (${g.type})`);
+        continue;
+      }
+      if (!!g.disabled === disable) unchanged.push(`${g.campaign} > ${g.name}: dopasowanie już ${searchTermMatching}`);
+      else adGroupChanges.push({ adGroupId: g.id, adGroup: g.name, campaign: g.campaign, searchTermMatching: { from: g.disabled ? 'off' : 'on', to: searchTermMatching } });
+    }
+  }
+  return { campaignChanges, adGroupChanges, unchanged, notApplicable };
 }
 
 /** Google Ads limits for headlines / descriptions linked at CAMPAIGN level. */
