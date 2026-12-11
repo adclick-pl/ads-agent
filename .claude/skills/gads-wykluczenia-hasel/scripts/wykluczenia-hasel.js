@@ -45,7 +45,8 @@ import {
     knownTopicsFromStatus, isKnownTopic, progKlikniec, yearKey, AI_PEWNOSC_PROG,
     konwersjeRoczne, MIN_KONW_ROK, czyWykluczone, negatywyKampanii,
 } from './analiza.js';
-import { buildReport, odpowiedzMarkdown, dolaczRekomendacje, MAX_WIERSZY } from './raport-html.js';
+import { buildReport, MAX_WIERSZY } from './raport-html.js';
+import { odpowiedzMarkdown, dolaczRekomendacje } from './odpowiedz.js';
 
 // ============================================================
 // ARGUMENTY
@@ -688,7 +689,7 @@ function writeUncertainTerms(outputDir, dateStr, uncertainTerms, meta) {
 
 // Kandydaci, którzy pokażą się w raporcie (każda tabela do MAX_WIERSZY), idą do
 // pliku wymiany jako „doRekomendacji” — Claude daje każdemu rekomendację przed drugim
-// przebiegiem, żeby ten sam tekst był w raporcie i w odpowiedzi w czacie. Zwraca ich liczbę.
+// przebiegiem — trafia ona do kolumny „Powód” odpowiedzi w czacie. Zwraca ich liczbę.
 function dopiszDoRekomendacji(sciezka, kampanie) {
     const wpisy = (pole) => kampanie.flatMap(k => k[pole].slice(0, MAX_WIERSZY).map(c => ({ c, camp: k.camp })))
         .sort((a, b) => b.c.row.cost - a.c.row.cost)
@@ -704,10 +705,10 @@ function dopiszDoRekomendacji(sciezka, kampanie) {
         'Dla KAŻDEGO hasła z "doRekomendacji" (i każdego, które wpisujesz do "negative") dopisz rekomendację',
         'do tego samego pliku negatives.json, w polu "rekomendacje":',
         '[{"term": "…", "kampania": "…", "decyzja": "Wyklucz" | "Zostaw" | "Do decyzji", "negatyw": "[hasło]" albo "\"rdzeń\"" (tylko przy Wyklucz), "uzasadnienie": "jedno krótkie zdanie"}].',
-        '"negatyw" to dokładnie to, co trafi do listy do wklejenia: domyślnie ścisłe [hasło]; do wyrażenia tylko dla marki',
+        '"negatyw" to proponowane wykluczenie: domyślnie ścisłe [hasło]; do wyrażenia tylko dla marki',
         'konkurencji albo tematu całkiem spoza oferty, skrócone do rdzenia, który nie wytnie trafionych zapytań.',
-        '"Zostaw" i "Do decyzji" nie trafiają do listy do wklejenia. "uzasadnienie" to jedyne zdanie przy haśle w raporcie',
-        '(zastępuje "powod" ze skryptu): napisz w nim dla właściciela konta, co to za ruch i dlaczego taka decyzja.',
+        'Decyzja, negatyw i "uzasadnienie" trafiają do kolumny „Powód” odpowiedzi w czacie (raport HTML ich nie pokazuje);',
+        'uzasadnienie zastępuje tam "powod" ze skryptu — napisz w nim dla właściciela konta, co to za ruch i dlaczego taka decyzja.',
     ].join(' ');
     writeFileSync(sciezka, JSON.stringify(payload, null, 2), 'utf8');
     return lista.length;
@@ -967,7 +968,7 @@ async function main() {
         - a.pewne.concat(a.doSprawdzenia).reduce((s, c) => s + c.row.cost, 0)
     );
 
-    // Rekomendacje Claude z pliku oceny — ten sam tekst w pełnym raporcie i w widgecie.
+    // Rekomendacje Claude z pliku oceny — do odpowiedzi w czacie (raport HTML ich nie pokazuje).
     const plikOceny = join(outputDir, `${dateStr}-wykluczenia-negatives.json`);
     dolaczRekomendacje(kampanie, wczytajRekomendacje(plikOceny));
 

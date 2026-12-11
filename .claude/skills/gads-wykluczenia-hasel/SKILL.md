@@ -217,20 +217,18 @@ a nie tylko wobec całej oferty.
                       "uzasadnienie": "jedno krótkie zdanie"}]}
    ```
 
-   `powod` jest zdaniem przy haśle, gdy rekomendacja nie ma uzasadnienia, `serp` decyduje o podpisie („ocena AI" vs
+   `powod` trafia wprost do kolumny „Uwagi", `serp` decyduje o podpisie („ocena AI" vs
    „ocena AI + SERP"), a **`pewnosc` rozstrzyga, czy hasło trafi do „pewnych" (≥ 80),
    czy do „do sprawdzenia"**. Prostszy format `{"negative": ["hasło"]}` też działa —
    takie hasła lądują w „do sprawdzenia", bo nie deklarują pewności.
 
-   **`rekomendacje` — dla KAŻDEGO hasła z `doRekomendacji`** (kandydaci, którzy będą w raporcie)
-   **i każdego, które wpisujesz do `negative`.** `decyzja`: `Wyklucz` / `Zostaw` / `Do decyzji`;
-   `uzasadnienie` — jedyne zdanie przy haśle w raporcie (zastępuje powód ze skryptu): dla
-   właściciela konta, co to za ruch i dlaczego taka decyzja. Przy `Wyklucz` pole `negatyw` to
-   dokładnie to, co trafi do listy do wklejenia: domyślnie ścisłe `[hasło]`; do wyrażenia —
-   gdy hasło to marka konkurencji albo temat zupełnie spoza oferty — skrócone do rdzenia, który
-   niesie znaczenie (`"nazwakonkurenta"`, a nie `"nazwakonkurenta pl"`), i tylko gdy rdzeń nie
-   wytnie trafionych zapytań. `Zostaw` i `Do decyzji` nie trafiają do listy do wklejenia.
-   Ten sam tekst pokazuje się w raporcie HTML i w odpowiedzi (KROK 3).
+   **`rekomendacje` — dla każdego hasła z `doRekomendacji` i każdego, które wpisujesz do
+   `negative`.** Trafiają do kolumny „Powód” odpowiedzi w czacie (KROK 3). `decyzja`: `Wyklucz` /
+   `Zostaw` / `Do decyzji`; `uzasadnienie` — jedno zdanie dla właściciela konta: co to za ruch
+   i dlaczego taka decyzja. Przy `Wyklucz` pole `negatyw` to proponowane wykluczenie: domyślnie
+   ścisłe `[hasło]`; do wyrażenia — gdy hasło to marka konkurencji albo temat zupełnie spoza
+   oferty — skrócone do rdzenia, który niesie znaczenie (`"nazwakonkurenta"`, a nie
+   `"nazwakonkurenta pl"`), i tylko gdy rdzeń nie wytnie trafionych zapytań.
 
 5. **Konserwatywnie.** Wyrzucenie dobrego hasła kosztuje klienta po cichu, zostawienie
    słabego kosztuje kilka złotych. Przy braku pewności — nie wykluczaj i nie zawyżaj
@@ -249,7 +247,7 @@ a nie tylko wobec całej oferty.
 ### Przebieg 2 — uruchom skrypt ponownie
 
 Ta sama komenda. Teraz skrypt wczyta `-negatives.json` → ocenione hasła trafią do list
-jako sygnał „ocena AI". Raport pokazuje się dopiero w tym przebiegu (KROK 3).
+jako sygnał „ocena AI", raport otworzy się w przeglądarce, a na końcu wyjścia są tabele do odpowiedzi (KROK 3).
 
 Czas: ~20–60 s na przebieg + SERP-check subagentów (~30–60 s, bo równolegle) + Twoja ocena.
 Jeśli `terms` i `doRekomendacji` są puste — pomiń ocenę, przebieg 1 to już finalny raport.
@@ -283,9 +281,6 @@ brak
 | inne hasło przykładowe | 8,10 zł | Zostaw — jedno zdanie uzasadnienia. |
 ```
 
-Raport HTML zapisuje się w folderze klienta i otwiera w przeglądarce sam (bez `--nie-otwieraj`);
-później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`.
-
 ---
 
 ## Co jest w raporcie
@@ -294,16 +289,15 @@ później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`
 (z kosztem), jaki to udział w koszcie konta, ile haseł obronił wynik roczny, stan oceny AI.
 
 **Sekcja per kampania** (zwijana, kampanie z największym kosztem kandydatów na górze),
-a w każdej **dwie listy haseł**:
+a w każdej **dwie tabele**:
 
 1. **Pewne — do wykluczenia** — sygnał potwierdzony danymi
 2. **Do sprawdzenia — decyduje człowiek** — sygnał niepotwierdzony
 
-Obie posortowane wg kosztu. Każde hasło: nazwa, plakietka decyzji (Wyklucz z negatywem /
-Zostaw / Do decyzji) i jedno zdanie — uzasadnienie rekomendacji, a bez niego powody ze skryptu.
-Pod spodem dwie linie liczb: **30 dni** (wyśw. · klik. · koszt · CTR · konw. · [ecom: wartość +
-ROAS | leadgen: koszt konw.] · wsp. konw.) i **rok** (koszt · konw. · ROAS albo koszt konw. ·
-wsp. konw.). Maksymalnie 100 haseł na listę; ucięcie zawsze opisane.
+Obie posortowane wg kosztu i z pełnymi metrykami: blok **30 dni** (Wyśw. · Kliknięcia ·
+Koszt · CTR · Konw. · [ecom: Wart. konw. + ROAS | leadgen: Koszt konw.] · Wsp. konw.),
+blok **roczny** (metryki wynikowe) i kolumna **„Uwagi"** z powodami — czerwone = sygnał
+pewny, szare = do sprawdzenia. Maksymalnie 100 wierszy na tabelę; ucięcie zawsze opisane.
 
 Podział na kampanie jest i w analizie, i w prezentacji, bo wykluczające dodaje się
 w koncie per kampania, a benchmark („drogo") jest lokalny dla kampanii. Nagłówek sekcji
@@ -312,7 +306,7 @@ kandydatami startują rozwinięte**, reszta zwinięta (przycisk „Rozwiń wszys
 wszystkie); kampanie bez żadnych kandydatów nie dostają sekcji — są wymienione jedną
 linią pod spodem.
 
-**Listy do skopiowania** — hasła „pewne" w dopasowaniu z rekomendacji (domyślnie ścisłe `[hasło]`, bez haseł z rekomendacją „Zostaw” i „Do decyzji”), gotowe do
+**Listy do skopiowania** — hasła „pewne" w dopasowaniu ścisłym (`[hasło]`), gotowe do
 wklejenia w Google Ads: jedna w każdej sekcji kampanii, a przy koncie z kilkoma
 kampaniami dodatkowo jedna zbiorcza (tylko dla wspólnej listy wykluczających na poziomie
 konta).
@@ -451,7 +445,8 @@ celu 3,5 lądowało wśród kandydatów tylko dlatego, że Brand ma średnią 9.
 |---|---|
 | `scripts/wykluczenia-hasel.js` | CLI, pobranie danych, orkiestracja, pliki wymiany |
 | `scripts/analiza.js` | logika sygnałów — czyste funkcje, zero I/O |
-| `scripts/raport-html.js` | raport HTML (listy haseł, lista do skopiowania), rekomendacje i odpowiedź w czacie (tabele markdown) |
+| `scripts/raport-html.js` | raport HTML (tabele, lista do skopiowania) |
+| `scripts/odpowiedz.js` | odpowiedź w czacie: tabele markdown z rekomendacjami (KROK 3) |
 | `scripts/motyw.js` | motyw jasny/ciemny i przełącznik (samodzielna kopia, wspólna dla raportów) |
 | `scripts/otworz.js` | otwieranie raportu w przeglądarce domyślnej, także na Windows (samodzielna kopia) |
 | `scripts/format.js` | formatery pl-PL, waluta konta, okna czasowe |

@@ -11,15 +11,13 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ### Zmiany
 
-- **Wykluczenia haseł: odpowiedź w tabelach i rekomendacja przy każdym haśle** (`gads-wykluczenia-hasel`).
+- **Wykluczenia haseł: odpowiedź w tabelach z rekomendacją przy każdym haśle** (`gads-wykluczenia-hasel`).
   Po ocenie agent odpowiada tabelami: najpierw hasła pewne, potem do sprawdzenia, w każdej części
-  osobno dla każdej kampanii — słowo kluczowe, koszt z 30 dni i powód. Powód to rekomendacja agenta
-  (Wyklucz z dopasowaniem, Zostaw albo Do decyzji) z jednym zdaniem uzasadnienia, ta sama co w raporcie
-  HTML. Pod tabelami jest ścieżka do raportu. Raport HTML jest prostszy: każde hasło to nazwa, decyzja,
-  jedno zdanie i dwie krótkie linie liczb (30 dni i rok), bez opisów sekcji, a lista do wklejenia
-  uwzględnia decyzje. W terminalu i w VS Code raport sam otwiera się w przeglądarce domyślnej (także
-  na Windows, gdzie kliknięcie pliku `.html` potrafi otworzyć Notatnik). Raport pokazuje się dopiero
-  po ocenie, czyli w drugim przebiegu.
+  osobno dla każdej kampanii — słowo kluczowe, koszt z 30 dni i powód, czyli rekomendacja agenta
+  (Wyklucz z dopasowaniem, Zostaw albo Do decyzji) z jednym zdaniem uzasadnienia. Pod tabelami jest
+  ścieżka do raportu HTML, który w terminalu i w VS Code sam otwiera się w przeglądarce domyślnej
+  (także na Windows, gdzie kliknięcie pliku `.html` potrafi otworzyć Notatnik). Raport HTML
+  przywrócony do wersji z 3.12 — zmiany jego układu były tylko pod widget, który wycofaliśmy.
 
 - **Wygasłe logowanie Google to teraz zwykłe odnowienie** (`gads-connector`, `google-auth`).
   Gdy logowanie wygaśnie (przy aplikacji OAuth w trybie „Testing” co 7 dni), konektor
