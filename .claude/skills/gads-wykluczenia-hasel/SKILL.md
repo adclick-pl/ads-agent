@@ -212,16 +212,29 @@ a nie tylko wobec całej oferty.
    Ograniczenie: WebSearch zwraca wyniki organiczne, nie reklamy — sygnał pomocniczy,
    nie dowód.
 
-4. **Oceń hasła i zapisz** `{data}-wykluczenia-negatives.json` w folderze raportu:
+4. **Oceń hasła, daj rekomendacje i zapisz** `{data}-wykluczenia-negatives.json` w folderze raportu:
 
    ```json
-   {"negative": [{"term": "…", "powod": "krótko dlaczego", "serp": true, "pewnosc": 85}]}
+   {"negative": [{"term": "…", "powod": "krótko dlaczego", "serp": true, "pewnosc": 85}],
+    "rekomendacje": [{"term": "…", "kampania": "…", "decyzja": "Wyklucz", "negatyw": "[hasło]",
+                      "uzasadnienie": "jedno krótkie zdanie"}]}
    ```
 
    `powod` trafia wprost do kolumny „Uwagi", `serp` decyduje o podpisie („ocena AI" vs
    „ocena AI + SERP"), a **`pewnosc` rozstrzyga, czy hasło trafi do „pewnych" (≥ 80),
    czy do „do sprawdzenia"**. Prostszy format `{"negative": ["hasło"]}` też działa —
    takie hasła lądują w „do sprawdzenia", bo nie deklarują pewności.
+
+   **`rekomendacje` — dla KAŻDEGO hasła z `doRekomendacji`** (kandydaci, którzy będą w raporcie)
+   **i każdego, które wpisujesz do `negative`.** `decyzja`: `Wyklucz` / `Zostaw` / `Do decyzji`;
+   `uzasadnienie` — jedno zdanie dla właściciela konta (co to za ruch i dlaczego tak), bez
+   powtarzania liczb z `powod`, które raport pokazuje obok. Przy `Wyklucz` pole `negatyw` to
+   dokładnie to, co trafi do listy do wklejenia: domyślnie ścisłe `[hasło]`; do wyrażenia —
+   gdy hasło to marka konkurencji albo temat zupełnie spoza oferty — skrócone do rdzenia, który
+   niesie znaczenie (`"nazwakonkurenta"`, a nie `"nazwakonkurenta pl"`), i tylko gdy rdzeń nie
+   wytnie trafionych zapytań. `Zostaw` i `Do decyzji` nie trafiają do listy do wklejenia.
+   Ten sam tekst pokazuje się w widgecie i w pełnym raporcie — rekomendacji nie piszesz drugi
+   raz w czacie.
 
 5. **Konserwatywnie.** Wyrzucenie dobrego hasła kosztuje klienta po cichu, zostawienie
    słabego kosztuje kilka złotych. Przy braku pewności — nie wykluczaj i nie zawyżaj
@@ -243,30 +256,26 @@ Ta sama komenda. Teraz skrypt wczyta `-negatives.json` → ocenione hasła trafi
 jako sygnał „ocena AI". Raport pokazuje się dopiero w tym przebiegu (KROK 3).
 
 Czas: ~20–60 s na przebieg + SERP-check subagentów (~30–60 s, bo równolegle) + Twoja ocena.
-Jeśli `terms` puste — pomiń ocenę, przebieg 1 to już finalny raport.
+Jeśli `terms` i `doRekomendacji` są puste — pomiń ocenę, przebieg 1 to już finalny raport.
 
 ## KROK 3 — Pokaż raport i podaj wynik
 
 **Pokaż raport** — sposób zależy od tego, jakie masz narzędzia:
-- **Masz `show_widget`** (aplikacja Claude na komputer, claude.ai): skrypt uruchomiony z `--widget`
-  nie otwiera przeglądarki, tylko wypisuje podsumowanie między `<!-- WIDGET … -->` a `<!-- /WIDGET -->`.
-  Przed pierwszym widgetem w sesji wywołaj `read_me` tego narzędzia. Fragment przekaż **bez zmian**
-  jako kod widgetu. Pełny raport w przeglądarce tylko na prośbę:
-  `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`.
+- **Masz `show_widget`** (aplikacja Claude na komputer, claude.ai): uruchom skrypt z `--widget` (w obu
+  przebiegach) — nie otwiera przeglądarki, tylko wypisuje raport w rozmowie między `<!-- WIDGET … -->`
+  a `<!-- /WIDGET -->`: ten sam układ co plik (podsumowanie, kampanie, obie tabele, listy do wklejenia),
+  każde hasło z powodem i rekomendacją. To mały szablon i dane JSON — przed pierwszym widgetem w sesji
+  wywołaj `read_me` tego narzędzia, a fragment przekaż **bez zmian** jako kod widgetu. Pełny raport
+  w przeglądarce tylko na prośbę: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`.
 - **Nie masz `show_widget`** (terminal, VS Code): bez flag skrypt sam otwiera raport w przeglądarce.
 - **Inne środowisko:** pokaż raport tak, jak pozwalają Twoje narzędzia.
 - **Zawsze** podaj ścieżkę pliku z linii `✅ Raport zapisany: …`.
 
-Przeczytaj raport ze **ścieżki, którą skrypt wypisał** w logu (`✅ Raport zapisany: …`) i streść
-użytkownikowi: ile haseł pewnych, ile do sprawdzenia, jaki koszt z 30 dni tego dotyczy
-i **w których kampaniach** siedzi najwięcej do odzyskania. Przypomnij, że wykluczenia
-dodaje sam — skrypt niczego nie zmienia na koncie.
-
-**Dopasowanie wykluczenia dobierasz do hasła.** Domyślnie ścisłe `[hasło]`. Do wyrażenia —
-gdy hasło to marka konkurencji albo temat zupełnie spoza oferty. Wtedy skracasz je do rdzenia,
-który niesie znaczenie (`"nazwakonkurenta"`, a nie `"nazwakonkurenta pl"`), żeby złapać też
-warianty. Nie dajesz wyrażenia, jeśli rdzeń mógłby wyciąć trafione zapytania. W propozycji
-przy każdym haśle podajesz dopasowanie — lista do skopiowania w raporcie zostaje ścisła.
+**Tekst w czacie nie dubluje raportu.** Po widgecie (albo otwartym raporcie) napisz krótko tylko:
+co użytkownik ma zrobić dalej (wkleić listę w kampanii X, rozstrzygnąć hasła „Do decyzji”)
+i co zapisałeś w folderze klienta (`status-kierowanie.md`, `kontekst.md`). Bez tabeli haseł,
+bez powtarzania rekomendacji — są w raporcie. Przypomnij, że wykluczenia dodaje sam — skrypt
+niczego nie zmienia na koncie.
 
 ---
 
@@ -284,7 +293,7 @@ a w każdej **dwie tabele**:
 Obie posortowane wg kosztu i z pełnymi metrykami: blok **30 dni** (Wyśw. · Kliknięcia ·
 Koszt · CTR · Konw. · [ecom: Wart. konw. + ROAS | leadgen: Koszt konw.] · Wsp. konw.),
 blok **roczny** (metryki wynikowe) i kolumna **„Uwagi"** z powodami — czerwone = sygnał
-pewny, szare = do sprawdzenia. Maksymalnie 100 wierszy na tabelę; ucięcie zawsze opisane.
+pewny, szare = do sprawdzenia; na górze „Uwag” rekomendacja z oceny AI (decyzja, negatyw, jedno zdanie). Maksymalnie 100 wierszy na tabelę; ucięcie zawsze opisane.
 
 Podział na kampanie jest i w analizie, i w prezentacji, bo wykluczające dodaje się
 w koncie per kampania, a benchmark („drogo") jest lokalny dla kampanii. Nagłówek sekcji
@@ -293,7 +302,7 @@ kandydatami startują rozwinięte**, reszta zwinięta (przycisk „Rozwiń wszys
 wszystkie); kampanie bez żadnych kandydatów nie dostają sekcji — są wymienione jedną
 linią pod spodem.
 
-**Listy do skopiowania** — hasła „pewne" w dopasowaniu ścisłym (`[hasło]`), gotowe do
+**Listy do skopiowania** — hasła „pewne" w dopasowaniu z rekomendacji (domyślnie ścisłe `[hasło]`, bez haseł z rekomendacją „Zostaw” i „Do decyzji”), gotowe do
 wklejenia w Google Ads: jedna w każdej sekcji kampanii, a przy koncie z kilkoma
 kampaniami dodatkowo jedna zbiorcza (tylko dla wspólnej listy wykluczających na poziomie
 konta).
@@ -405,7 +414,7 @@ zostaje na nowe tematy.
 | `--kontekst` | ścieżka do `kontekst.md` (domyślnie `Konta Google Ads/{alias}/Kontekst/kontekst.md`) |
 | `--typ` | `ecom` \| `leadgen` — nadpisuje `config.json`. Bez ustawienia skrypt wypisze WARN i zakłada leadgen — normalnie typ ustala KROK 1,5. |
 | `--cel-roas` | docelowy ROAS (ecom) — nadpisuje `targetRoas` z `config.json` |
-| `--widget` | nie otwieraj przeglądarki; wypisz podsumowanie dla `show_widget` (KROK 3) |
+| `--widget` | nie otwieraj przeglądarki; wypisz raport dla `show_widget` (KROK 3) |
 | `--nie-otwieraj` | tylko zapisz raport; później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>` |
 
 Bez tych flag raport otwiera się w przeglądarce sam — dopiero w przebiegu z oceną AI.
@@ -433,9 +442,9 @@ celu 3,5 lądowało wśród kandydatów tylko dlatego, że Brand ma średnią 9.
 |---|---|
 | `scripts/wykluczenia-hasel.js` | CLI, pobranie danych, orkiestracja, pliki wymiany |
 | `scripts/analiza.js` | logika sygnałów — czyste funkcje, zero I/O |
-| `scripts/raport-html.js` | raport HTML (tabele, lista do skopiowania) i podsumowanie do widgetu |
+| `scripts/raport-html.js` | raport HTML (tabele, lista do skopiowania), rekomendacje i ten sam raport jako widget (dane + szablon) |
 | `scripts/motyw.js` | motyw jasny/ciemny i przełącznik (samodzielna kopia, wspólna dla raportów) |
-| `scripts/widget.js` | podsumowanie dla `show_widget` i koniec skryptu: widget, przeglądarka albo sam zapis (samodzielna kopia) |
+| `scripts/widget.js` | fragment dla `show_widget` (style, dane JSON, szablon) i koniec skryptu: widget, przeglądarka albo sam zapis (samodzielna kopia) |
 | `scripts/otworz.js` | otwieranie raportu w przeglądarce domyślnej, także na Windows (samodzielna kopia) |
 | `scripts/format.js` | formatery pl-PL, waluta konta, okna czasowe |
 | `scripts/connector.js` | **jedyne** miejsce ze ścieżką do konektora `gads-connector` |

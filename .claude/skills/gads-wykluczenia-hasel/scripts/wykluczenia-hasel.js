@@ -45,7 +45,7 @@ import {
     knownTopicsFromStatus, isKnownTopic, progKlikniec, yearKey, AI_PEWNOSC_PROG,
     konwersjeRoczne, MIN_KONW_ROK, czyWykluczone, negatywyKampanii,
 } from './analiza.js';
-import { buildReport, podsumowanieWidget } from './raport-html.js';
+import { buildReport, widgetRaportu, dolaczRekomendacje, MAX_WIERSZY } from './raport-html.js';
 
 // ============================================================
 // ARGUMENTY
@@ -686,6 +686,41 @@ function writeUncertainTerms(outputDir, dateStr, uncertainTerms, meta) {
     return { path: p, count: payload.terms.length, serp: Math.min(payload.terms.length, SERP_CHECK_COUNT) };
 }
 
+// Kandydaci, którzy pokażą się w raporcie i w widgecie (każda tabela do MAX_WIERSZY), idą do
+// pliku wymiany jako „doRekomendacji” — Claude daje każdemu rekomendację przed drugim
+// przebiegiem, żeby ten sam tekst był w widgecie i w pełnym raporcie. Zwraca ich liczbę.
+function dopiszDoRekomendacji(sciezka, kampanie) {
+    const wpisy = (pole) => kampanie.flatMap(k => k[pole].slice(0, MAX_WIERSZY).map(c => ({ c, camp: k.camp })))
+        .sort((a, b) => b.c.row.cost - a.c.row.cost)
+        .map(({ c, camp }) => ({
+            term: c.row.term, kampania: camp, lista: pole === 'pewne' ? 'pewne' : 'do sprawdzenia',
+            cost: Math.round(c.row.cost * 100) / 100, conversions: c.row.conversions,
+            powod: [...(c.jestSlowemKluczowym ? ['hasło jest słowem kluczowym tej kampanii'] : []), ...c.reasons.map(r => r.text)].join(' · '),
+        }));
+    const lista = [...wpisy('pewne'), ...wpisy('doSprawdzenia')];
+    const payload = JSON.parse(readFileSync(sciezka, 'utf8'));
+    payload.doRekomendacji = lista;
+    payload.instrukcjaRekomendacji = [
+        'Dla KAŻDEGO hasła z "doRekomendacji" (i każdego, które wpisujesz do "negative") dopisz rekomendację',
+        'do tego samego pliku negatives.json, w polu "rekomendacje":',
+        '[{"term": "…", "kampania": "…", "decyzja": "Wyklucz" | "Zostaw" | "Do decyzji", "negatyw": "[hasło]" albo "\"rdzeń\"" (tylko przy Wyklucz), "uzasadnienie": "jedno krótkie zdanie"}].',
+        '"negatyw" to dokładnie to, co trafi do listy do wklejenia: domyślnie ścisłe [hasło]; do wyrażenia tylko dla marki',
+        'konkurencji albo tematu całkiem spoza oferty, skrócone do rdzenia, który nie wytnie trafionych zapytań.',
+        '"Zostaw" i "Do decyzji" nie trafiają do listy do wklejenia. Uzasadnienie pisz dla właściciela konta: co to za ruch',
+        'i dlaczego tak — bez powtarzania liczb z pola "powod", które raport pokazuje obok.',
+    ].join(' ');
+    writeFileSync(sciezka, JSON.stringify(payload, null, 2), 'utf8');
+    return lista.length;
+}
+
+function wczytajRekomendacje(plik) {
+    if (!existsSync(plik)) return [];
+    try {
+        const r = JSON.parse(readFileSync(plik, 'utf8')).rekomendacje;
+        return Array.isArray(r) ? r : [];
+    } catch { return []; }  // błąd składni zgłasza już loadAgentNegatives
+}
+
 // Akceptuje oba formaty: ["hasło"] oraz [{term, powod, serp, pewnosc}].
 function loadAgentNegatives(outputDir, dateStr) {
     const p = join(outputDir, `${dateStr}-wykluczenia-negatives.json`);
@@ -932,6 +967,10 @@ async function main() {
         - a.pewne.concat(a.doSprawdzenia).reduce((s, c) => s + c.row.cost, 0)
     );
 
+    // Rekomendacje Claude z pliku oceny — ten sam tekst w pełnym raporcie i w widgecie.
+    const plikOceny = join(outputDir, `${dateStr}-wykluczenia-negatives.json`);
+    dolaczRekomendacje(kampanie, wczytajRekomendacje(plikOceny));
+
     const suma = (pole) => kampanie.reduce((s, k) => s + k[pole].length, 0);
     console.log(`\n   ✓ Pewne: ${suma('pewne')} · Do sprawdzenia: ${suma('doSprawdzenia')} · Obronione rokiem: ${suma('bronione')} · Kampanii z kandydatami: ${kampanie.filter(k => k.pewne.length || k.doSprawdzenia.length).length}`);
 
@@ -956,16 +995,19 @@ async function main() {
     writeFileSync(outputPath, html, 'utf8');
     console.log(`\n✅ Raport zapisany: ${outputPath}`);
 
-    // Raport pokazujemy dopiero z oceną AI — pierwszy przebieg to krok roboczy. Plik oceny
-    // może mieć pustą listę (AI niczego nie wykluczyło), więc liczy się jego obecność.
-    if (uncertain.count > 0 && !existsSync(join(outputDir, `${dateStr}-wykluczenia-negatives.json`))) {
-        console.log(`\n   ℹ Ocena AI jeszcze nie doszła. Przeczytaj ${uncertain.path},`);
-        console.log(`     oceń hasła (SERP-check najdroższych zleć subagentom), zapisz`);
+    // Raport pokazujemy dopiero z oceną AI — pierwszy przebieg to krok roboczy: hasła do
+    // oceny i kandydaci, którzy trafią do widgetu, czekają na rekomendację Claude. Plik oceny
+    // może mieć puste listy (AI niczego nie wykluczyło), więc liczy się jego obecność.
+    const doRekomendacji = dopiszDoRekomendacji(uncertain.path, kampanie);
+    if ((uncertain.count > 0 || doRekomendacji > 0) && !existsSync(plikOceny)) {
+        console.log(`\n   ℹ Ocena AI jeszcze nie doszła. Przeczytaj ${uncertain.path}:`);
+        console.log(`     oceń hasła z „terms” (SERP-check najdroższych zleć subagentom) i daj rekomendację`);
+        console.log(`     dla ${doRekomendacji} kandydatów z „doRekomendacji”, zapisz`);
         console.log(`     ${dateStr}-wykluczenia-negatives.json i uruchom skrypt ponownie.`);
         return;
     }
 
-    pokazRaport(outputPath, podsumowanieWidget(daneRaportu), args);
+    pokazRaport(outputPath, widgetRaportu(daneRaportu), args);
 }
 
 main().catch(err => {

@@ -1,112 +1,88 @@
 /**
- * widget.js — podsumowanie raportu HTML, które Claude pokazuje w rozmowie (widget),
- * oraz koniec skryptu: widget, przeglądarka albo sam zapis.
+ * widget.js — raport HTML pokazany w rozmowie (show_widget) i koniec skryptu:
+ * widget, przeglądarka albo sam zapis.
  *
  * Samodzielna kopia: identyczny plik leży w każdym skillu z raportem HTML — skill nie
  * importuje go z innego skilla (zasady: `.claude/rules/raporty-html.md` w repo Firma).
  *
- * Podsumowanie powstaje z tych samych danych i w tym samym przebiegu co plik raportu;
- * plik się nie zmienia. Fragment używa wyłącznie zmiennych CSS hosta widgetu
- * (--text-primary, --border…), więc w aplikacji Claude sam przełącza się z motywem.
+ * Widget ma UKŁAD PEŁNEGO RAPORTU (te same sekcje, kolumny, kolejność), a nie własny skrót.
+ * Claude przepisuje fragment jako parametr narzędzia, więc fragment to mały szablon i dane:
+ *   <div class="aw"><style>…</style><div id="aw-r"></div>
+ *   <script type="application/json" id="aw-d">{…dane…}</script>
+ *   <script>…szablon: rysuje sekcje i wiersze z danych…</script></div>
+ * Szablon to stała, niewielka część; reszta to same dane (liczby i teksty), bez
+ * powtarzanego HTML-a w każdym wierszu. Widget pokazuje WSZYSTKIE pozycje, które są
+ * w pełnym raporcie — rozmiar ogranicza forma (dane + szablon), nigdy treść. Kolory tylko ze zmiennych CSS hosta
+ * (--text-primary, --border…), więc widget sam przełącza się z motywem aplikacji.
  * Ograniczenia widgetu: bez <details>, display:none, position:fixed i zasobów
- * zewnętrznych, font-weight 400/500. Claude przepisuje fragment jako parametr narzędzia,
- * więc rozmiar jest pilnowany: listy są przycinane do LIMIT_WIDGETU (cel ok. 8 KB).
+ * zewnętrznych, font-weight 400/500.
  *
  * Użycie w skrypcie:
- *   import { fragmentWidgetu, pokazRaport, pill } from './widget.js';
- *   const fragment = fragmentWidgetu({ tytul, podtytul, kpi: [...], listy: [...], uwagi: [...] });
- *   po zapisie raportu: pokazRaport(sciezka, fragment, args)
+ *   import { fragmentWidgetu, pokazRaport } from './widget.js';
+ *   const widget = fragmentWidgetu({ dane, styl: '…css skilla…', rysuj: '…js skilla…' });
+ *   po zapisie raportu: pokazRaport(sciezka, widget, args)
  *     --widget        wypisz fragment dla show_widget, nie otwieraj przeglądarki
  *     --nie-otwieraj  tylko zapis (np. rutyna albo wiele raportów naraz)
  *     domyślnie       otwórz raport w przeglądarce (otworz.js)
+ *
+ * W szablonie skilla dostępne: D (dane), R (kontener), h(tekst) — escapowanie,
+ * f(liczba, miejsca), m(kwota w walucie D.waluta), pr(procent, miejsca).
  */
 
 import { otworzRaport } from './otworz.js';
 
-export const LIMIT_WIDGETU = 10 * 1024;   // bajty; cel to ok. 8 KB
-const WIERSZY = 10;
+const bajty = (s) => Buffer.byteLength(s);
 
-const esc = (s) => String(s ?? '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** Komórka z gotowym HTML-em (np. plakietka) — reszta komórek jest escapowana. */
-export const html = (s) => ({ html: String(s) });
-
-/** Plakietka decyzji. ton: 'z' (źle, czerwona) | 'o' (uwaga, żółta) | 'd' (dobrze, zielona) | '' (szara). */
-export const pill = (tekst, ton = '') => html(`<span class="p ${ton}">${esc(tekst)}</span>`);
-
-const komorka = (c) => (c && typeof c === 'object' && 'html' in c ? c.html : esc(c));
-
-const STYL = `<style>
-.aw{color:var(--text-primary);font-size:14px;line-height:1.45}
+// Wspólne style: kafelki, tabele, plakietki. Klasy krótkie, bo to też przepisuje Claude.
+const STYL = `.aw{color:var(--text-primary);font-size:14px;line-height:1.45}
 .aw h2{font-size:16px;font-weight:500;margin:0 0 2px}
+.aw h3{font-size:14px;font-weight:500;margin:16px 0 6px}
 .aw .s{color:var(--text-secondary);font-size:12px;margin:0 0 12px}
-.aw .k{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:0 0 14px}
+.aw .m{color:var(--text-muted);font-size:12px;margin:4px 0}
+.aw .k{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:0 0 8px}
 .aw .k>div{background:var(--bg-neutral);border-radius:var(--radius);padding:10px 12px}
 .aw .k b{display:block;font-size:20px;font-weight:500}
 .aw .k span{display:block;color:var(--text-secondary);font-size:12px}
 .aw .k .z b{color:var(--text-danger)}.aw .k .o b{color:var(--text-warning)}.aw .k .d b{color:var(--text-success)}
-.aw h3{font-size:14px;font-weight:500;margin:14px 0 6px}
-.aw .t{overflow-x:auto}
-.aw table{width:100%;border-collapse:collapse;font-size:13px}
-.aw th{font-weight:500;color:var(--text-secondary);text-align:left;padding:5px 8px;border-bottom:1px solid var(--border-strong)}
-.aw td{padding:5px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+.aw .t{overflow-x:auto;margin:0 0 8px}
+.aw table{border-collapse:collapse;font-size:12px;min-width:100%}
+.aw th{font-weight:500;color:var(--text-secondary);text-align:left;padding:4px 6px;border-bottom:1px solid var(--border-strong);white-space:nowrap}
+.aw td{padding:4px 6px;border-bottom:1px solid var(--border);vertical-align:top}
 .aw .r{text-align:right;white-space:nowrap}
+.aw .sub{display:block;color:var(--text-muted);font-size:12px}
 .aw .p{border-radius:4px;padding:1px 6px;font-size:12px;white-space:nowrap;background:var(--surface-2)}
 .aw .p.z{background:var(--bg-danger);color:var(--text-danger)}.aw .p.o{background:var(--bg-warning);color:var(--text-warning)}.aw .p.d{background:var(--bg-success);color:var(--text-success)}
-.aw .m{color:var(--text-muted);font-size:12px;margin:6px 0 0}
-</style>`;
+.aw b{font-weight:500}
+.aw pre{white-space:pre-wrap;background:var(--surface-2);border-radius:var(--radius);padding:8px;font-size:12px;margin:4px 0 8px}`;
 
-function rysuj({ tytul, podtytul, kpi, listy, uwagi }) {
-    const kafelki = kpi.length ? `<div class="k">${kpi.map(k =>
-        `<div${k.ton ? ` class="${k.ton}"` : ''}><span>${esc(k.etykieta)}</span><b>${esc(k.wartosc)}</b>${k.opis ? `<span>${esc(k.opis)}</span>` : ''}</div>`).join('')}</div>` : '';
-    const tabele = listy.map(l => {
-        const pokazane = l.wiersze.slice(0, l.max);
-        const reszta = l.wszystkich - pokazane.length;
-        const prawe = l.kolumny.map(k => typeof k === 'object' && k.prawo);
-        const nazwy = l.kolumny.map(k => (typeof k === 'object' ? k.nazwa : k));
-        const tabela = pokazane.length
-            ? `<div class="t"><table><tr>${nazwy.map((n, i) => `<th${prawe[i] ? ' class="r"' : ''}>${esc(n)}</th>`).join('')}</tr>${pokazane.map(w =>
-                `<tr>${w.map((c, i) => `<td${prawe[i] ? ' class="r"' : ''}>${komorka(c)}</td>`).join('')}</tr>`).join('')}</table></div>`
-            : `<p class="m">${esc(l.pusta || 'Brak pozycji.')}</p>`;
-        const notka = reszta > 0 ? `<p class="m">+ ${reszta} kolejnych w pełnym raporcie.</p>` : '';
-        return `<h3>${esc(l.tytul)}</h3>${tabela}${notka}`;
-    }).join('');
-    const stopka = uwagi.filter(Boolean).map(u => `<p class="m">${esc(u)}</p>`).join('');
-    return `<div class="aw">${STYL}<h2>${esc(tytul)}</h2>${podtytul ? `<p class="s">${esc(podtytul)}</p>` : ''}${kafelki}${tabele}${stopka}</div>`;
+// Wspólne pomocnicze funkcje szablonu (formatowanie jak w pełnym raporcie: pl-PL).
+const JS = `var D=JSON.parse(document.getElementById('aw-d').textContent),R=document.getElementById('aw-r');
+function h(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function f(n,d){return n==null||isNaN(n)?'–':n.toLocaleString('pl-PL',{minimumFractionDigits:d||0,maximumFractionDigits:d||0})}
+function m(n){return n==null||isNaN(n)?'–':n.toLocaleString('pl-PL',{style:'currency',currency:D.waluta||'PLN',minimumFractionDigits:2,maximumFractionDigits:2})}
+function pr(n,d){return n==null||isNaN(n)?'–':f(n,d)+'%'}`;
+
+/** Fragment dla show_widget: wspólne style + style skilla, dane JSON, szablon skilla. */
+export function fragmentWidgetu({ dane, styl = '', rysuj }) {
+    // `<` w JSON-ie zamieniony, żeby tekst z danych nie zamknął znacznika <script>.
+    const json = JSON.stringify(dane).replace(/</g, '\\u003c');
+    const przed = `<div class="aw"><style>${STYL}${styl}</style><div id="aw-r"></div><script type="application/json" id="aw-d">`;
+    const po = `</script><script>(function(){${JS}\n${rysuj}\n})()</script></div>`;
+    return { html: przed + json + po, dane: bajty(json), szablon: bajty(przed) + bajty(po) };
 }
 
-/**
- * Fragment podsumowania: do 4 kafelków KPI, listy decyzji (do 10 wierszy każda), uwagi.
- * kpi:   [{ etykieta, wartosc, opis?, ton? }]        ton: 'z' | 'o' | 'd'
- * listy: [{ tytul, kolumny: ['Nazwa', {nazwa:'Koszt', prawo:true}], wiersze: [[...]], wszystkich?, pusta? }]
- * uwagi: [tekst] — krótkie zdania pod spodem (np. co jeszcze jest w pełnym raporcie).
- * Za duży fragment → skrypt ucina wiersze z najdłuższej listy, aż zmieści się w limicie.
- */
-export function fragmentWidgetu({ tytul, podtytul = '', kpi = [], listy = [], uwagi = [] }) {
-    const l = listy.map(x => ({ ...x, max: WIERSZY, wszystkich: x.wszystkich ?? x.wiersze.length }));
-    const dane = { tytul, podtytul, kpi: kpi.slice(0, 4), listy: l, uwagi };
-    let wynik = rysuj(dane);
-    while (Buffer.byteLength(wynik) > LIMIT_WIDGETU) {
-        const najdluzsza = l.filter(x => Math.min(x.max, x.wiersze.length) > 3)
-            .sort((a, b) => Math.min(b.max, b.wiersze.length) - Math.min(a.max, a.wiersze.length))[0];
-        if (!najdluzsza) break;
-        najdluzsza.max = Math.min(najdluzsza.max, najdluzsza.wiersze.length) - 1;
-        wynik = rysuj(dane);
-    }
-    return wynik;
-}
+const kb = (n) => (n / 1024).toFixed(1);
 
 /** Wypisuje fragment dla Claude, który przekazuje go bez zmian do show_widget. */
-export function wypiszWidget(fragment) {
-    const kb = (Buffer.byteLength(fragment) / 1024).toFixed(1);
-    console.log(`\n<!-- WIDGET ${kb} KB: przekaż bez zmian do show_widget -->\n${fragment}\n<!-- /WIDGET -->`);
+export function wypiszWidget(widget) {
+    const razem = bajty(widget.html);
+    console.log(`\n<!-- WIDGET ${kb(razem)} KB (dane ${kb(widget.dane)} KB + szablon ${kb(widget.szablon)} KB): przekaż bez zmian do show_widget -->\n${widget.html}\n<!-- /WIDGET -->`);
 }
 
 /** Koniec skryptu: widget (--widget), sam zapis (--nie-otwieraj) albo przeglądarka (domyślnie). */
-export function pokazRaport(sciezka, fragment, args = {}) {
+export function pokazRaport(sciezka, widget, args = {}) {
     if (args.widget) {
-        if (fragment) wypiszWidget(fragment);
+        if (widget) wypiszWidget(widget);
         return;
     }
     if (args['nie-otwieraj'] || args.nieOtwieraj) return;

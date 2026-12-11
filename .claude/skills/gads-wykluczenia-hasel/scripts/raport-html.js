@@ -11,7 +11,7 @@
  * więc „drogo" w jednej znaczy co innego niż w drugiej.
  */
 
-import { fmt, fmtMoney, fmtPeriod } from './format.js';
+import { fmt, fmtMoney, fmtPeriod, getCurrency } from './format.js';
 import { yearOf, poziomSygnalu } from './analiza.js';
 import { motywDomyslny, motywHead, przyciskMotywu, motywSkrypt } from './motyw.js';
 import { fragmentWidgetu } from './widget.js';
@@ -74,6 +74,7 @@ const PAGE_CSS = `
   .term-col { max-width: 260px; word-break: break-word; font-weight: 600; }
   .camp-col { max-width: 160px; font-size: 0.9em; color: var(--text2); }
   .reason-col { max-width: 420px; }
+  .rek { font-size: 0.85em; margin: 0 0 4px; line-height: 1.45; }
   .yr-col { background: var(--surface2); }
   .st-table th.yr-col { filter: brightness(1.06); }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; }
@@ -133,6 +134,43 @@ const esc = (s) => String(s ?? '')
 
 const tag = (text, bad = false) => `<span class="reason-tag${bad ? ' tag-bad' : ''}">${esc(text)}</span>`;
 
+// Adnotacja o słowie kluczowym idzie PIERWSZA: to ona tłumaczy, dlaczego hasło z pewnym
+// sygnałem obok siedzi mimo wszystko w „do sprawdzenia".
+const SLOWO_KLUCZOWE = 'Hasło jest słowem kluczowym tej kampanii — wykluczenie je zabije; decyzja należy do człowieka';
+
+// ============================================================
+// REKOMENDACJE (ocena AI, plik -negatives.json, pole „rekomendacje")
+// ============================================================
+
+const DECYZJE = { wyklucz: 'Wyklucz', zostaw: 'Zostaw', 'do decyzji': 'Do decyzji' };
+const TON_DECYZJI = { Wyklucz: 'z', 'Do decyzji': 'o', Zostaw: 'd' };
+
+/**
+ * Dokleja do kandydatów rekomendację Claude (`c.rekomendacja`), żeby ten sam tekst był
+ * w pełnym raporcie, w liście do skopiowania i w widgecie. Wpis z `kampania` wygrywa
+ * z wpisem bez niej. Hasło z werdyktem „negative” bez osobnej rekomendacji dostaje
+ * „Wyklucz” (uzasadnieniem jest powód oceny AI, który i tak stoi w powodach).
+ * rekomendacje: [{ term, kampania?, decyzja: "Wyklucz"|"Zostaw"|"Do decyzji", negatyw?, uzasadnienie }]
+ */
+export function dolaczRekomendacje(kampanie, rekomendacje = []) {
+    const klucz = (camp, term) => `${camp || ''}|${String(term || '').toLowerCase().trim()}`;
+    const mapa = new Map();
+    rekomendacje.forEach(r => {
+        const decyzja = DECYZJE[String(r?.decyzja || '').toLowerCase().trim()];
+        if (!r?.term || !decyzja) return;
+        mapa.set(klucz(r.kampania, r.term), {
+            decyzja, negatyw: decyzja === 'Wyklucz' ? String(r.negatyw || '').trim() : '', uzasadnienie: String(r.uzasadnienie || '').trim(),
+        });
+    });
+    kampanie.forEach(k => [...k.pewne, ...k.doSprawdzenia].forEach(c => {
+        c.rekomendacja = mapa.get(klucz(k.camp, c.row.term)) || mapa.get(klucz('', c.row.term))
+            || (c.reasons.some(r => r.kind === 'ai') ? { decyzja: 'Wyklucz', negatyw: '', uzasadnienie: '' } : null);
+    }));
+}
+
+const negatywDla = (c) => c.rekomendacja?.negatyw || `[${c.row.term}]`;
+const opisRekomendacji = (r) => `${r.decyzja}${r.decyzja === 'Wyklucz' ? ` ${r.negatyw || 'w dopasowaniu ścisłym'}` : ''}`;
+
 // ============================================================
 // TABELA KANDYDATÓW
 // ============================================================
@@ -190,11 +228,11 @@ function candidateRow(c, isEcom, yearMap, pewny) {
            <td class="right">${fmt(cvr, 1)}%</td>`;
     // Adnotacja o słowie kluczowym idzie PIERWSZA i zawsze na szaro: to ona tłumaczy,
     // dlaczego hasło z pewnym sygnałem obok siedzi mimo wszystko w „do sprawdzenia".
+    const r = c.rekomendacja;
     const uwagi = [
-        ...(c.jestSlowemKluczowym
-            ? [tag('Hasło jest słowem kluczowym tej kampanii — wykluczenie je zabije; decyzja należy do człowieka', false)]
-            : []),
-        ...c.reasons.map(r => tag(r.text, poziomSygnalu(r, y) === 'pewny'))
+        ...(r ? [`<div class="rek"><strong>Rekomendacja: ${esc(opisRekomendacji(r))}</strong>${r.uzasadnienie ? ` — ${esc(r.uzasadnienie)}` : ''}</div>`] : []),
+        ...(c.jestSlowemKluczowym ? [tag(SLOWO_KLUCZOWE, false)] : []),
+        ...c.reasons.map(x => tag(x.text, poziomSygnalu(x, y) === 'pewny'))
     ].join('');
     return `<tr class="${pewny ? 'st-red' : 'st-yellow'}">
         <td style="width:16px;padding-right:0"><span class="dot" style="background:${pewny ? '#ef4444' : '#eab308'}"></span></td>
@@ -210,18 +248,21 @@ function candidateRow(c, isEcom, yearMap, pewny) {
       </tr>`;
 }
 
+// Ucięcie tabeli (MAX_WIERSZY) opisane słowami — ten sam tekst w raporcie i w widgecie.
+// Lista jest posortowana malejąco, więc pierwszy pominięty to najdroższy z ogona.
+// Hasła z samymi wyświetleniami (koszt 0) też bywają kandydatami — stąd osobny opis.
+function notkaUciecia(list) {
+    const ucieto = list.length - MAX_WIERSZY;
+    if (ucieto <= 0) return '';
+    const maxPominiety = list[MAX_WIERSZY].row.cost;
+    const opisOgona = maxPominiety > 0 ? `kosztowały najwyżej ${fmtMoney(maxPominiety)}` : 'nie miały kosztu';
+    return `Pokazano ${MAX_WIERSZY} z ${list.length} (wg kosztu malejąco) — pominięte ${ucieto} ${opisOgona} w 30 dniach.`;
+}
+
 function candidateTable(list, isEcom, yearMap, pewny) {
     const widoczne = list.slice(0, MAX_WIERSZY);
-    const ucieto = list.length - widoczne.length;
-    // Lista jest posortowana malejąco, więc pierwszy pominięty to najdroższy z ogona.
-    // Hasła z samymi wyświetleniami (koszt 0) też bywają kandydatami — stąd osobny opis.
-    const maxPominiety = ucieto > 0 ? list[MAX_WIERSZY].row.cost : 0;
-    const opisOgona = maxPominiety > 0
-        ? `kosztowały najwyżej ${fmtMoney(maxPominiety)}`
-        : 'nie miały kosztu';
-    const notka = ucieto > 0
-        ? `<div class="panel-desc"><strong>Pokazano ${widoczne.length} z ${list.length}</strong> (wg kosztu malejąco) — pominięte ${ucieto} ${opisOgona} w 30 dniach.</div>`
-        : '';
+    const notkaTekst = notkaUciecia(list);
+    const notka = notkaTekst ? `<div class="panel-desc">${esc(notkaTekst)}</div>` : '';
     return notka + `
       <div class="st-table-wrap">
         <table class="st-table">
@@ -234,19 +275,23 @@ function candidateTable(list, isEcom, yearMap, pewny) {
 // Lista gotowa do wklejenia w Google Ads. Dopasowanie ŚCISŁE (`[hasło]`), bo
 // wykluczamy konkretne zapytanie, które padło — szersze dopasowanie wycięłoby
 // przy okazji warianty, których nikt nie oceniał.
+// Hasła z rekomendacją „Zostaw” albo „Do decyzji” nie trafiają do listy; „Wyklucz” idzie
+// w dopasowaniu z rekomendacji (domyślnie ścisłe).
+const doWklejenia = (list) => [...new Set(list.filter(c => !c.rekomendacja || c.rekomendacja.decyzja === 'Wyklucz').map(negatywDla))];
+
 function copyBox(list, id, label, opis) {
-    if (!list.length) return '';
-    const terms = [...new Set(list.map(c => c.row.term))];
+    const terms = doWklejenia(list);
+    if (!terms.length) return '';
     return `
       <div class="panel-label">${esc(label)} (${terms.length})</div>
       <div class="panel-desc">${opis}</div>
       <div class="copy-box">
-        <textarea id="${id}" readonly rows="${Math.min(terms.length, 12)}">${terms.map(t => `[${esc(t)}]`).join('\n')}</textarea>
+        <textarea id="${id}" readonly rows="${Math.min(terms.length, 12)}">${terms.map(esc).join('\n')}</textarea>
         <button onclick="copyBox(this, '${id}')">Kopiuj</button>
       </div>`;
 }
 
-const OPIS_KOPIOWANIA = 'Wklej w Google Ads jako <strong>wykluczające słowa kluczowe</strong>. Nawiasy kwadratowe oznaczają dopasowanie ścisłe — wycinają dokładnie te zapytania, a nie ich szersze warianty.';
+const OPIS_KOPIOWANIA = 'Wklej w Google Ads jako <strong>wykluczające słowa kluczowe</strong>. Nawiasy kwadratowe oznaczają dopasowanie ścisłe — wycinają dokładnie te zapytania, a nie ich szersze warianty; cudzysłów to dopasowanie do wyrażenia z rekomendacji. Hasła z rekomendacją „Zostaw” albo „Do decyzji” są pominięte.';
 
 // ============================================================
 // SEKCJA KAMPANII
@@ -256,34 +301,41 @@ const OPIS_KOPIOWANIA = 'Wklej w Google Ads jako <strong>wykluczające słowa kl
 // ten raport. Reszta zwinięta, żeby konto z 30 kampaniami dało się przejrzeć.
 // `rozwin` wymusza rozwinięcie także bez pewnych: gdy na całym koncie nie ma ani
 // jednego pewnego hasła, raport otwierałby się w całości zwinięty i wyglądał na pusty.
-function campSection(k, isEcom, yearMap, idx, rozwin = false) {
+const OPIS_PEWNE = 'Sygnał potwierdzony danymi: rok kosztów bez konwersji albo ocena AI z wysoką pewnością. Te można dodać do wykluczeń bez dalszej weryfikacji.';
+const OPIS_SPRAWDZ = 'Sygnał sugerujący problem, ale niepotwierdzony: dopasowanie semantyczne nie zna specyfiki tematu, a wydajność bez pokrycia w danych rocznych opiera się na 30 dniach. Przejrzyj przed wykluczeniem.';
+const progKampanii = (k) => k.minKlikniec ? `Kampania produktowa — pod uwagę brane tylko hasła z min. ${k.minKlikniec} kliknięciami w 30 dniach.` : '';
+
+// Nagłówek sekcji kampanii — wspólny dla raportu i widgetu.
+function naglowekKampanii(k) {
     const maPewne = k.pewne.length > 0;
     const kosztKandydatow = [...k.pewne, ...k.doSprawdzenia].reduce((s, c) => s + c.row.cost, 0);
-
     const badge = maPewne
         ? `⚠ ${k.pewne.length} pewnych${k.doSprawdzenia.length ? ` · ${k.doSprawdzenia.length} do sprawdzenia` : ''}`
         : (k.doSprawdzenia.length ? `${k.doSprawdzenia.length} do sprawdzenia` : '✓ brak kandydatów');
+    const meta = `${fmt(k.totals.terms)} haseł · ${fmtMoney(k.totals.cost)} / 30 dni${kosztKandydatow > 0 ? ` · kandydaci: ${fmtMoney(kosztKandydatow)}` : ''}`;
+    return { maPewne, badge, meta };
+}
 
-    const progNotka = k.minKlikniec
-        ? `<div class="panel-desc">Kampania produktowa — pod uwagę brane tylko hasła z min. ${k.minKlikniec} kliknięciami w 30 dniach.</div>`
-        : '';
+function campSection(k, isEcom, yearMap, idx, rozwin = false) {
+    const { maPewne, badge, meta } = naglowekKampanii(k);
+    const progNotka = progKampanii(k) ? `<div class="panel-desc">${esc(progKampanii(k))}</div>` : '';
 
     return `
     <details class="camp-section"${maPewne || rozwin ? ' open' : ''}>
       <summary class="camp-header">
         <span class="camp-name">${esc(k.camp)}</span>
         ${k.typ ? `<span class="camp-typ">${esc(k.typ)}</span>` : ''}
-        <span class="camp-meta">${fmt(k.totals.terms)} haseł · ${fmtMoney(k.totals.cost)} / 30 dni${kosztKandydatow > 0 ? ` · kandydaci: ${fmtMoney(kosztKandydatow)}` : ''}</span>
+        <span class="camp-meta">${meta}</span>
         <span class="camp-badge${maPewne ? ' ma-pewne' : ''}">${badge}</span>
       </summary>
       <div class="camp-body">
         ${progNotka}
         <div class="panel-label">Pewne — do wykluczenia (${k.pewne.length})</div>
-        <div class="panel-desc">Sygnał potwierdzony danymi: rok kosztów bez konwersji albo ocena AI z wysoką pewnością. Te można dodać do wykluczeń bez dalszej weryfikacji.</div>
+        <div class="panel-desc">${OPIS_PEWNE}</div>
         ${k.pewne.length ? candidateTable(k.pewne, isEcom, yearMap, true) : '<div class="empty">✓ Brak haseł z pewnym sygnałem do wykluczenia.</div>'}
 
         <div class="panel-label">Do sprawdzenia — decyduje człowiek (${k.doSprawdzenia.length})</div>
-        <div class="panel-desc">Sygnał sugerujący problem, ale niepotwierdzony: dopasowanie semantyczne nie zna specyfiki tematu, a wydajność bez pokrycia w danych rocznych opiera się na 30 dniach. Przejrzyj przed wykluczeniem.</div>
+        <div class="panel-desc">${OPIS_SPRAWDZ}</div>
         ${k.doSprawdzenia.length ? candidateTable(k.doSprawdzenia, isEcom, yearMap, false) : '<div class="empty">✓ Brak haseł do ręcznego sprawdzenia.</div>'}
 
         ${copyBox(k.pewne, `copy-camp-${idx}`, 'Do skopiowania — pewne z tej kampanii', `${OPIS_KOPIOWANIA} Dodaj je w kampanii <strong>${esc(k.camp)}</strong>.`)}
@@ -294,6 +346,26 @@ function campSection(k, isEcom, yearMap, idx, rozwin = false) {
 // ============================================================
 // RAPORT
 // ============================================================
+
+// Kafelki podsumowania — wspólne dla raportu i widgetu: [etykieta, wartość, podpis, ton].
+function kafelki({ kampanie, hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone = { hasel: 0, koszt: 0 } }) {
+    const wszystkie = (pole) => kampanie.flatMap(k => k[pole]);
+    const koszt = (l) => l.reduce((s, c) => s + c.row.cost, 0);
+    const pewne = wszystkie('pewne'), doSprawdzenia = wszystkie('doSprawdzenia');
+    const udzial = kosztCalosc > 0 ? ((koszt(pewne) + koszt(doSprawdzenia)) / kosztCalosc * 100) : 0;
+    return [
+        ['Haseł przeanalizowanych', fmt(hasel), `koszt ${fmtMoney(kosztCalosc)} / 30 dni`, ''],
+        ['Pewne — do wykluczenia', fmt(pewne.length), `${fmtMoney(koszt(pewne))} / 30 dni`, 'z'],
+        ['Do sprawdzenia', fmt(doSprawdzenia.length), `${fmtMoney(koszt(doSprawdzenia))} / 30 dni`, 'o'],
+        ['Udział w koszcie konta', `${fmt(udzial, 1)}%`, 'tyle budżetu dotyczą obie listy', ''],
+        ['Obronione wynikiem rocznym', fmt(wszystkie('bronione').length), 'słabe w 30 dniach, ale rok trzyma cel', ''],
+        ['Już wykluczone na koncie', fmt(juzWykluczone.hasel), `${fmtMoney(juzWykluczone.koszt)} / 30 dni — pominięte, koszt sprzed dodania negatywu`, ''],
+        ocenionychAI > 0
+            ? ['Ocena AI (warstwa 3b)', fmt(ocenionychAI), 'haseł ocenionych z kontekstem oferty', '']
+            : ['Ocena AI (warstwa 3b)', '–', niepewnychDoOceny > 0 ? `${fmt(niepewnychDoOceny)} haseł czeka na ocenę — uruchom drugi przebieg` : 'brak haseł wymagających oceny', ''],
+    ];
+}
+const KLASA_KPI = { z: 'kpi-red', o: 'kpi-amber' };
 
 const kpi = (label, value, sub = '', cls = '') =>
     `<div class="kpi ${cls}"><div class="kpi-label">${esc(label)}</div><div class="kpi-value">${value}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div>`;
@@ -306,21 +378,10 @@ export function buildReport({
 }) {
     const wszystkie = (pole) => kampanie.flatMap(k => k[pole]);
     const pewne = wszystkie('pewne');
-    const doSprawdzenia = wszystkie('doSprawdzenia');
-    const bronione = wszystkie('bronione');
-
-    const kosztPewne = pewne.reduce((s, c) => s + c.row.cost, 0);
-    const kosztSprawdz = doSprawdzenia.reduce((s, c) => s + c.row.cost, 0);
-    const udzial = kosztCalosc > 0 ? ((kosztPewne + kosztSprawdz) / kosztCalosc * 100) : 0;
 
     const zKandydatami = kampanie.filter(k => k.pewne.length || k.doSprawdzenia.length);
     const bezKandydatow = kampanie.filter(k => !k.pewne.length && !k.doSprawdzenia.length);
 
-    const ocenaAI = ocenionychAI > 0
-        ? kpi('Ocena AI (warstwa 3b)', fmt(ocenionychAI), 'haseł ocenionych z kontekstem oferty')
-        : kpi('Ocena AI (warstwa 3b)', '–', niepewnychDoOceny > 0
-            ? `${fmt(niepewnychDoOceny)} haseł czeka na ocenę — uruchom drugi przebieg`
-            : 'brak haseł wymagających oceny');
 
     const bodyHtml = `
 <div class="header">
@@ -339,13 +400,7 @@ export function buildReport({
 <div class="section">
   <div class="section-title">Podsumowanie</div>
   <div class="kpi-grid">
-    ${kpi('Haseł przeanalizowanych', fmt(hasel), `koszt ${fmtMoney(kosztCalosc)} / 30 dni`)}
-    ${kpi('Pewne — do wykluczenia', fmt(pewne.length), `${fmtMoney(kosztPewne)} / 30 dni`, 'kpi-red')}
-    ${kpi('Do sprawdzenia', fmt(doSprawdzenia.length), `${fmtMoney(kosztSprawdz)} / 30 dni`, 'kpi-amber')}
-    ${kpi('Udział w koszcie konta', `${fmt(udzial, 1)}%`, 'tyle budżetu dotyczą obie listy')}
-    ${kpi('Obronione wynikiem rocznym', fmt(bronione.length), 'słabe w 30 dniach, ale rok trzyma cel')}
-    ${kpi('Już wykluczone na koncie', fmt(juzWykluczone.hasel), `${fmtMoney(juzWykluczone.koszt)} / 30 dni — pominięte, koszt sprzed dodania negatywu`)}
-    ${ocenaAI}
+    ${kafelki({ kampanie, hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone }).map(([l, v, p, t]) => kpi(l, v, esc(p), KLASA_KPI[t] || '')).join('\n    ')}
   </div>
   <div class="panel-desc" style="margin-top:14px">
     Punkt odniesienia przy ocenie: <strong style="color:var(--text2)">${esc(benchOpis)}</strong>.
@@ -400,44 +455,90 @@ ${motywSkrypt()}
 }
 
 // ============================================================
-// PODSUMOWANIE DO ROZMOWY (widget)
+// RAPORT W ROZMOWIE (widget)
 // ============================================================
 
+// Szablon widgetu: ten sam układ co plik raportu — nagłówek, podsumowanie, sekcja na kampanię
+// z dwiema tabelami (te same kolumny) i listą do wklejenia, lista zbiorcza. Rekomendacja i powody
+// („Uwagi” pliku) stoją pod hasłem w pierwszej kolumnie — widget ma ok. 680 px, a kolumna na
+// końcu wąskiej tabeli byłaby schowana za przewijaniem. Sekcje są zawsze rozwinięte (widget nie zna <details>). Wiersz w danych:
+// [hasło, wyśw., klik., koszt, konw., wartość, rok: [koszt, konw., wartość, klik.] | 0,
+//  uwagi: [[tekst, czerwony]], rekomendacja: [opis, ton, uzasadnienie] | 0]
+const STYL_WIDGETU = `.aw .c{border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin:0 0 10px}
+.aw .u{display:inline-block;font-size:11px;background:var(--surface-2);border-radius:4px;padding:1px 6px;margin:1px 2px 1px 0}
+.aw .u.z{background:var(--bg-danger);color:var(--text-danger)}
+.aw td.n{min-width:300px;max-width:340px}
+.aw td.n .p{display:inline-block;margin:3px 0 0}`;
+
+const SZABLON_WIDGETU = `var e=D.e,o='';
+function kol(){var g='<tr><th></th><th class="r" colspan="'+(e?8:7)+'">OSTATNIE 30 DNI</th><th class="r" colspan="4">OSTATNI ROK</th></tr>';
+return g+'<tr><th>Hasło · rekomendacja · uwagi</th><th class="r">Wyśw.</th><th class="r">Kliknięcia</th><th class="r">Koszt</th><th class="r">CTR</th><th class="r">Konw.</th>'
++(e?'<th class="r">Wart. konw.</th><th class="r">ROAS</th>':'<th class="r">Koszt konw.</th>')+'<th class="r">Wsp. konw.</th>'
++'<th class="r">Koszt</th><th class="r">Konw.</th><th class="r">'+(e?'ROAS':'Koszt konw.')+'</th><th class="r">Wsp. konw.</th></tr>'}
+function td(x){return '<td class="r">'+x+'</td>'}
+function wiersz(w){var y=w[6],r=w[8],u='';
+if(r)u+='<span class="p '+r[1]+'">'+h(r[0])+'</span>'+(r[2]?'<span class="sub">'+h(r[2])+'</span>':'');
+w[7].forEach(function(x){u+='<span class="u'+(x[1]?' z':'')+'">'+h(x[0])+'</span>'});
+var s='<tr><td class="n"><b>'+h(w[0])+'</b><br>'+u+'</td>'+td(f(w[1]))+td(f(w[2]))+td('<b>'+m(w[3])+'</b>')+td(pr(w[1]?w[2]/w[1]*100:0,2))+td(f(w[4],1))
++(e?td(m(w[5]))+td(w[3]?f(w[5]/w[3],2):'–'):td(w[4]?m(w[3]/w[4]):'–'))+td(pr(w[2]?w[4]/w[2]*100:0,1));
+s+=y?td('<b>'+m(y[0])+'</b>')+td(f(y[1],1))+td(e?(y[0]?f(y[2]/y[0],2):'–'):(y[1]?m(y[0]/y[1]):'–'))+td(pr(y[3]?y[1]/y[3]*100:0,1)):td('–')+td('–')+td('–')+td('–');
+return s+'</tr>'}
+function tab(t,opis,l,n,pusta){o+='<h3>'+t+' ('+f(l.n)+')</h3><p class="m">'+opis+'</p>';
+if(!l.w.length){o+='<p class="m">'+pusta+'</p>';return}
+if(n)o+='<p class="m">'+h(n)+'</p>';
+o+='<div class="t"><table>'+kol()+l.w.map(wiersz).join('')+'</table></div>'}
+function kop(t,opis,l){if(l.length)o+='<h3>'+t+' ('+l.length+')</h3><p class="m">'+opis+'</p><pre>'+h(l.join('\\n'))+'</pre>'}
+o+='<h2>'+h(D.konto)+' <span class="p">'+(e?'ecommerce':'leadgen')+'</span></h2><p class="s">Wykluczające słowa kluczowe — kandydaci'+(D.branza?' · '+h(D.branza):'')
++' · okres oceny: '+h(D.o30)+' · kontekst roczny: '+h(D.oRok)+' · wygenerowano: '+h(D.gen)+'</p>';
+o+='<h3>Podsumowanie</h3><div class="k">'+D.kpi.map(function(k){return '<div class="'+k[3]+'"><span>'+h(k[0])+'</span><b>'+h(k[1])+'</b><span>'+h(k[2])+'</span></div>'}).join('')+'</div>';
+o+='<p class="m">Punkt odniesienia przy ocenie: '+h(D.bench)+'. Sygnały liczone są per kampania, dlatego listy są rozbite na kampanie. Hasła słabe w 30 dniach, ale trzymające cel w skali roku, zostały z list usunięte.</p>';
+o+='<h3>Hasła do wykluczenia — per kampania</h3>';
+if(!D.kampanie.length)o+='<p class="m">✓ Żadna kampania nie ma kandydatów do wykluczenia.</p>';
+D.kampanie.forEach(function(k){o+='<div class="c"><b>'+h(k.n)+'</b> '+(k.t?'<span class="p">'+h(k.t)+'</span> ':'')+'<span class="p'+(k.mp?' z':'')+'">'+h(k.badge)+'</span><span class="sub">'+h(k.meta)+'</span>';
+if(k.prog)o+='<p class="m">'+h(k.prog)+'</p>';
+tab('Pewne — do wykluczenia',D.op,k.p,k.pn,'✓ Brak haseł z pewnym sygnałem do wykluczenia.');
+tab('Do sprawdzenia — decyduje człowiek',D.os,k.s,k.sn,'✓ Brak haseł do ręcznego sprawdzenia.');
+kop('Do skopiowania — pewne z tej kampanii',D.ok+' Dodaj je w kampanii '+h(k.n)+'.',k.kop);o+='</div>'});
+if(D.bez.length)o+='<p class="m">Bez kandydatów ('+D.bez.length+'): '+D.bez.map(h).join(' · ')+'</p>';
+if(D.wsz)kop('Wszystkie pewne razem — do skopiowania',D.ok+' Ta lista łączy kampanie — tylko do wspólnej listy wykluczeń konta.',D.wsz);
+o+='<p class="m">Dokument roboczy. Wykluczenia dodajesz sam w Google Ads — raport niczego nie zmienia na koncie.</p>';
+R.innerHTML=o;`;
+
 /**
- * Skrót raportu, który Claude pokazuje w rozmowie (show_widget). Te same dane co
- * buildReport: cztery liczby i najdroższe pewne (bez pewnych — najdroższe do sprawdzenia).
+ * Raport w rozmowie (show_widget): ten sam układ i te same pozycje co plik raportu
+ * (buildReport), jako dane JSON + szablon. Każdy wiersz ma powody i rekomendację.
+ * Zwraca obiekt z widget.js (html, rozmiar danych i szablonu).
  */
-export function podsumowanieWidget({
-    accountName, isEcom, dates, kampanie, hasel, kosztCalosc, ocenionychAI,
-    juzWykluczone = { hasel: 0, koszt: 0 }
+export function widgetRaportu({
+    accountName, isEcom, industry, dates, benchOpis, kampanie, yearMap,
+    hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone = { hasel: 0, koszt: 0 }
 }) {
-    const zKampania = (pole) => kampanie.flatMap(k => k[pole].map(c => ({ c, camp: k.camp })));
-    const pewne = zKampania('pewne');
-    const doSprawdzenia = zKampania('doSprawdzenia');
-    const bronione = kampanie.reduce((s, k) => s + k.bronione.length, 0);
-    const koszt = (lista) => lista.reduce((s, x) => s + x.c.row.cost, 0);
-    const udzial = kosztCalosc > 0 ? (koszt(pewne) + koszt(doSprawdzenia)) / kosztCalosc * 100 : 0;
-    const lista = pewne.length || !doSprawdzenia.length
-        ? { tytul: 'Pewne — do wykluczenia', zrodlo: pewne, pusta: 'Brak haseł z pewnym sygnałem do wykluczenia.' }
-        : { tytul: 'Do sprawdzenia — najdroższe', zrodlo: doSprawdzenia };
-    // Widget powstaje dopiero po ocenie AI (wykluczenia-hasel.js), więc „czeka na ocenę" tu nie pada.
-    const ocena = ocenionychAI > 0 ? `Ocena AI: ${fmt(ocenionychAI)} haseł ocenionych z kontekstem oferty.` : '';
-    return fragmentWidgetu({
-        tytul: `Wykluczenia haseł — ${accountName}`,
-        podtytul: `${fmtPeriod(dates.days30.start, dates.days30.end)} · ${isEcom ? 'e-commerce' : 'lead gen'} · ${fmt(hasel)} haseł, koszt ${fmtMoney(kosztCalosc)}`,
-        kpi: [
-            { etykieta: 'Pewne — do wykluczenia', wartosc: fmt(pewne.length), opis: `${fmtMoney(koszt(pewne))} / 30 dni`, ton: pewne.length ? 'z' : 'd' },
-            { etykieta: 'Do sprawdzenia', wartosc: fmt(doSprawdzenia.length), opis: `${fmtMoney(koszt(doSprawdzenia))} / 30 dni`, ton: doSprawdzenia.length ? 'o' : '' },
-            { etykieta: 'Udział w koszcie konta', wartosc: `${fmt(udzial, 1)}%`, opis: 'obie listy razem' },
-            { etykieta: 'Obronione wynikiem rocznym', wartosc: fmt(bronione), opis: 'rok trzyma cel' },
-        ],
-        listy: [{
-            tytul: lista.tytul,
-            kolumny: ['Hasło', 'Kampania', { nazwa: 'Koszt 30 dni', prawo: true }, { nazwa: 'Konw. 30 dni', prawo: true }],
-            wiersze: [...lista.zrodlo].sort((a, b) => b.c.row.cost - a.c.row.cost)
-                .map(({ c, camp }) => [c.row.term, camp, fmtMoney(c.row.cost), fmt(c.row.conversions, 1)]),
-            pusta: lista.pusta,
-        }],
-        uwagi: [`Już wykluczone na koncie: ${fmt(juzWykluczone.hasel)} (pominięte). ${ocena} Listy do wklejenia w Google Ads są w pełnym raporcie.`],
-    });
+    const r2 = (n) => Math.round((n || 0) * 100) / 100;
+    const wiersz = (c) => {
+        const t = c.row, y = yearOf(yearMap, t), r = c.rekomendacja;
+        return [t.term, t.impressions, t.clicks, r2(t.cost), r2(t.conversions), r2(t.value),
+            y ? [r2(y.cost), r2(y.conversions), r2(y.value), y.clicks] : 0,
+            [...(c.jestSlowemKluczowym ? [[SLOWO_KLUCZOWE, 0]] : []), ...c.reasons.map(x => [x.text, poziomSygnalu(x, y) === 'pewny' ? 1 : 0])],
+            r ? [opisRekomendacji(r), TON_DECYZJI[r.decyzja], r.uzasadnienie] : 0];
+    };
+    const tabela = (list) => ({ w: list.slice(0, MAX_WIERSZY).map(wiersz), n: list.length });
+    const zKandydatami = kampanie.filter(k => k.pewne.length || k.doSprawdzenia.length);
+    const pewne = kampanie.flatMap(k => k.pewne);
+    const dane = {
+        waluta: getCurrency(), e: isEcom ? 1 : 0, konto: accountName, branza: industry || '',
+        o30: fmtPeriod(dates.days30.start, dates.days30.end), oRok: fmtPeriod(dates.days365.start, dates.days365.end),
+        gen: new Date().toLocaleDateString('pl-PL'),
+        kpi: kafelki({ kampanie, hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone }),
+        bench: benchOpis,
+        op: OPIS_PEWNE, os: OPIS_SPRAWDZ, ok: OPIS_KOPIOWANIA.replace(/<[^>]+>/g, ''),
+        kampanie: zKandydatami.map(k => {
+            const { maPewne, badge, meta } = naglowekKampanii(k);
+            return { n: k.camp, t: k.typ || '', badge, meta, mp: maPewne ? 1 : 0, prog: progKampanii(k),
+                p: tabela(k.pewne), pn: notkaUciecia(k.pewne), s: tabela(k.doSprawdzenia), sn: notkaUciecia(k.doSprawdzenia),
+                kop: doWklejenia(k.pewne) };
+        }),
+        bez: kampanie.filter(k => !k.pewne.length && !k.doSprawdzenia.length).map(k => k.camp),
+        wsz: pewne.length && zKandydatami.length > 1 ? doWklejenia(pewne) : null,
+    };
+    return fragmentWidgetu({ dane, styl: STYL_WIDGETU, rysuj: SZABLON_WIDGETU });
 }
