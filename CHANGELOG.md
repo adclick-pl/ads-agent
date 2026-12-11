@@ -7,6 +7,29 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ---
 
+## 2026-12-10
+
+### Nowe
+
+- **Wykluczenia na liście wspólnej** (`gads-connector`). `add-negatives` przyjmuje
+  `--shared-list=<ID>` — fraza trafia na wspólną listę wykluczeń i działa we wszystkich
+  kampaniach, do których lista jest podpięta. Symulacja podaje nazwę listy i liczbę
+  kampanii, które ją używają; lista miejsc docelowych zostaje odrzucona. Usuwanie
+  z list wspólnych zostaje w panelu.
+
+## 2026-12-09
+
+### Nowe
+
+- **Kopia kampanii Search na inny obszar** (`gads-connector`). Dwie rzeczy, których
+  brakowało, żeby skopiować kampanię przez API zamiast w panelu:
+  - `create-campaigns` przyjmuje kolumnę `excluded_geo_targets` — wykluczone lokalizacje,
+    np. „Polska bez dużych miast”.
+  - Nowa akcja `--action=link-assets` podpina istniejące komponenty (linki do podstron,
+    objaśnienia, obrazy, logo, nazwę firmy, nagłówki kampanii) do innej kampanii albo
+    grupy reklam, bez tworzenia ich od nowa. Komponenty utworzone automatycznie przez
+    Google pomija, bo Google i tak nie pozwala ich podpiąć i tworzy takie sam.
+
 ## 2026-12-08
 
 ### Nowe

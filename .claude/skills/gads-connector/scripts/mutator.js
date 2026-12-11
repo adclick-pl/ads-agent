@@ -838,22 +838,28 @@ export async function updateCampaignBudget(customerId, budgetId, amountStandard,
 const NEGATIVE_LEVELS = {
   campaign: { entity: 'CampaignCriterion', table: 'campaign_criterion', parent: 'campaign', path: 'campaigns', flag: '--campaign', label: 'campaign', idKey: 'campaignId' },
   adGroup: { entity: 'AdGroupCriterion', table: 'ad_group_criterion', parent: 'ad_group', path: 'adGroups', flag: '--ad-group', label: 'ad group', idKey: 'adGroupId' },
+  // A shared negative keyword list (Tools → Shared library → Exclusion lists): one entry
+  // blocks the term in every campaign the list is attached to. Its criteria are negative
+  // by definition — the entity has no `negative` field.
+  sharedList: { entity: 'SharedCriterion', table: 'shared_criterion', parent: 'shared_set', path: 'sharedSets', flag: '--shared-list', label: 'shared negative list', idKey: 'sharedSetId', implicitNegative: true },
 };
 
-function negativeTarget({ campaignId, adGroupId } = {}) {
-  if (!!campaignId === !!adGroupId) throw new Error('Negatywy: podaj dokładnie jedno — kampanię (--campaign) albo grupę reklam (--ad-group).');
-  const level = adGroupId ? NEGATIVE_LEVELS.adGroup : NEGATIVE_LEVELS.campaign;
-  const id = String(adGroupId || campaignId).replace(/\D/g, '');
+function negativeTarget({ campaignId, adGroupId, sharedSetId } = {}) {
+  const given = [campaignId, adGroupId, sharedSetId].filter(Boolean);
+  if (given.length !== 1) throw new Error('Negatywy: podaj dokładnie jedno — kampanię (--campaign), grupę reklam (--ad-group) albo listę wspólną (--shared-list).');
+  const level = adGroupId ? NEGATIVE_LEVELS.adGroup : sharedSetId ? NEGATIVE_LEVELS.sharedList : NEGATIVE_LEVELS.campaign;
+  const id = String(given[0]).replace(/\D/g, '');
   if (!id) throw new Error(`Negatywy: niepoprawne ID w ${level.flag}.`);
   return { level, id };
 }
 
 /**
- * Adds negative keywords to a campaign or to a single ad group.
+ * Adds negative keywords to a campaign, to a single ad group, or to a shared
+ * negative keyword list (every campaign attached to the list inherits them).
  * The simulation is validated by Google (`validate_only`), so a wrong ID or a
  * rejected text shows up before `--commit`.
  * @param {string} customerId
- * @param {{campaignId?: string|number, adGroupId?: string|number}} target - exactly one of the two
+ * @param {{campaignId?: string|number, adGroupId?: string|number, sharedSetId?: string|number}} target - exactly one of the three
  * @param {Array<string|object>} keywords - Array of strings (e.g., ['free', 'cheap']) or objects (e.g. [{text: 'spam', matchType: 'PHRASE'}])
  * @param {boolean} [dryRun=false]
  * @returns {Promise<object>} Mutation summary
@@ -877,12 +883,25 @@ export async function addNegativeKeywords(customerId, target, keywords, dryRun =
 
   try {
     const customer = getCustomer(cleanCustomerId, loginCustomerId);
+    if (level === NEGATIVE_LEVELS.sharedList) {
+      // Name the list and its reach, so the simulation shows WHICH list and how many
+      // campaigns the change hits; refuse a placement list or any non-keyword set.
+      const [row] = await customer.query(`
+        SELECT shared_set.name, shared_set.type, shared_set.reference_count
+        FROM shared_set WHERE shared_set.id = ${id}`);
+      if (!row) throw new Error(`no shared set with ID ${id} on this account`);
+      const type = row.shared_set.type;
+      if (type !== 2 && type !== 'NEGATIVE_KEYWORDS') {
+        throw new Error(`shared set "${row.shared_set.name}" is not a negative keyword list (type ${type})`);
+      }
+      Object.assign(summary, { sharedSetName: row.shared_set.name, campaignsUsingList: row.shared_set.reference_count });
+    }
     const mutations = parsedKeywords.map(kw => ({
       entity: level.entity,
       operation: 'create',
       resource: {
         [level.parent]: `customers/${cleanCustomerId}/${level.path}/${id}`,
-        negative: true,
+        ...(level.implicitNegative ? {} : { negative: true }),
         keyword: {
           text: kw.text,
           match_type: kw.matchType
@@ -918,6 +937,9 @@ export async function addNegativeKeywords(customerId, target, keywords, dryRun =
 export async function removeNegativeKeywords(customerId, target, keywords, dryRun = false, loginCustomerId) {
   const cleanCustomerId = String(customerId).replace(/-/g, '');
   const { level, id } = negativeTarget(target);
+  if (level === NEGATIVE_LEVELS.sharedList) {
+    throw new Error('remove-negatives nie usuwa wpisów z list wspólnych — lista działa na wiele kampanii naraz; zrób to w panelu (Narzędzia → Biblioteka wspólna → Listy wykluczeń).');
+  }
   const MATCH = { 2: 'EXACT', 3: 'PHRASE', 4: 'BROAD' };
   const t = level.table;
   try {
@@ -2150,8 +2172,8 @@ export function mutatedResourceNames(responses) {
  * @param {string} customerId
  * @param {Array<object>} items - rows: {name, budgetAmount, budgetName?, status?,
  *        biddingStrategy?, cpcBidCeiling?, targetCpa?, targetRoas?, enhancedCpc?,
- *        geoTargets?, languages?, searchPartners?, contentNetwork?, geoTargetType?,
- *        startDate?, endDate?, label?}
+ *        geoTargets?, excludedGeoTargets?, languages?, searchPartners?, contentNetwork?,
+ *        geoTargetType?, startDate?, endDate?, label?}
  * @param {boolean} [dryRun=false]
  * @param {string} [loginCustomerId]
  * @returns {Promise<object>}
@@ -2179,6 +2201,7 @@ export async function createSearchCampaigns(customerId, items, dryRun = false, l
       targetRoas: it.targetRoas === '' ? null : it.targetRoas ?? null,
       enhancedCpc: it.enhancedCpc === true || String(it.enhancedCpc ?? '').toLowerCase() === 'true',
       geoTargets: normaliseIdList(it.geoTargets, ['2616']),
+      excludedGeoTargets: normaliseIdList(it.excludedGeoTargets, []),
       languages: normaliseIdList(it.languages, ['1030']),
       searchPartners: it.searchPartners === true || String(it.searchPartners ?? '').toLowerCase() === 'true',
       contentNetwork: it.contentNetwork === true || String(it.contentNetwork ?? '').toLowerCase() === 'true',
@@ -2238,6 +2261,7 @@ export async function createSearchCampaigns(customerId, items, dryRun = false, l
       targetRoas: r.targetRoas ? Number(r.targetRoas) : null,
       networks: { googleSearch: true, searchPartners: r.searchPartners, contentNetwork: r.contentNetwork },
       geoTargets: r.geoTargets,
+      excludedGeoTargets: r.excludedGeoTargets,
       geoTargetType: r.geoTargetType,
       languages: r.languages,
       euPoliticalAdvertising: r.euPoliticalAdvertising,
@@ -2311,6 +2335,13 @@ export async function createSearchCampaigns(customerId, items, dryRun = false, l
         entity: 'CampaignCriterion',
         operation: 'create',
         resource: { campaign: campaignRef, location: { geo_target_constant: `geoTargetConstants/${geo}` } },
+      });
+    }
+    for (const geo of r.excludedGeoTargets) {
+      mutations.push({
+        entity: 'CampaignCriterion',
+        operation: 'create',
+        resource: { campaign: campaignRef, negative: true, location: { geo_target_constant: `geoTargetConstants/${geo}` } },
       });
     }
     for (const lang of r.languages) {
@@ -3127,7 +3158,8 @@ export async function addAds(customerId, items, dryRun = false, loginCustomerId,
     if (!adGroupId && !(campaignId && adGroupName)) problems.push(`${ref}: podaj ad_group_id albo campaign_id + ad_group_name.`);
 
     return { adGroupId, campaignId, adGroupName, headlines, headlineAssets, descriptions, descriptionAssets, finalUrl,
-             path1: String(it.path1 ?? '').trim(), path2: String(it.path2 ?? '').trim(), label: ref };
+             path1: String(it.path1 ?? '').trim(), path2: String(it.path2 ?? '').trim(),
+             finalUrlSuffix: String(it.finalUrlSuffix ?? '').trim().replace(/^[?&]/, ''), label: ref };
   });
   if (problems.length) {
     throw new Error(`🛑 Zablokowano — ${problems.length} problem(ów) walidacji, nic nie zapisano:\n${problems.map((p) => `  • ${p}`).join('\n')}`);
@@ -3174,7 +3206,7 @@ export async function addAds(customerId, items, dryRun = false, loginCustomerId,
   const plan = {
     toCreate: toCreate.map((r) => ({ adGroupId: r.adGroupId, adGroupName: r.adGroupName || null,
       headlines: r.headlines.length, descriptions: r.descriptions.length, finalUrl: r.finalUrl,
-      firstHeadline: r.headlines[0] })),
+      finalUrlSuffix: r.finalUrlSuffix || null, firstHeadline: r.headlines[0] })),
     skipped: skipped.map((r) => ({ adGroupId: r.adGroupId, adGroupName: r.adGroupName || null, reason: r.reason })),
   };
 
@@ -3200,7 +3232,7 @@ export async function addAds(customerId, items, dryRun = false, loginCustomerId,
         resource: {
           ad_group: `customers/${cleanCustomerId}/adGroups/${r.adGroupId}`,
           status: 'ENABLED',
-          ad: { final_urls: [r.finalUrl], responsive_search_ad: rsa },
+          ad: { final_urls: [r.finalUrl], responsive_search_ad: rsa, ...(r.finalUrlSuffix ? { final_url_suffix: r.finalUrlSuffix } : {}) },
         },
       };
     });
@@ -3705,6 +3737,118 @@ function assetLinkMutation(cleanCustomerId, row, assetRef, fieldType) {
   if (row.level === 'campaign') return { entity: 'CampaignAsset', operation: 'create', resource: { ...link, campaign: `customers/${cleanCustomerId}/campaigns/${row.campaignId}` } };
   if (row.level === 'ad_group') return { entity: 'AdGroupAsset', operation: 'create', resource: { ...link, ad_group: `customers/${cleanCustomerId}/adGroups/${row.adGroupId}` } };
   return { entity: 'CustomerAsset', operation: 'create', resource: link };
+}
+
+/**
+ * Link EXISTING assets (by asset ID) at account, campaign or ad-group level.
+ *
+ * Every `add-*` asset action creates a new asset. This one only creates the link,
+ * so the same sitelink, callout, image, logo or business name can serve in another
+ * campaign without being re-typed or re-uploaded — the typical case is a copy of
+ * a campaign. The link gets its own statistics.
+ *
+ * `field_type` is the slot the asset fills (SITELINK, CALLOUT, AD_IMAGE,
+ * BUSINESS_LOGO, BUSINESS_NAME, HEADLINE, DESCRIPTION, STRUCTURED_SNIPPET, CALL,
+ * PRICE, PROMOTION...). Google checks that the asset type fits the slot; the dry
+ * run is validated by Google (`validate_only`), so a mismatch surfaces there.
+ *
+ * Idempotent per parent + asset + field type: a link that already exists
+ * (ENABLED or PAUSED) is skipped, so a re-run neither duplicates nor resurrects a
+ * link someone paused on purpose.
+ *
+ * @param {string} customerId
+ * @param {Array<{level: 'customer'|'campaign'|'ad_group', campaignId?: string|number,
+ *                adGroupId?: string|number, adGroupName?: string, assetId: string|number,
+ *                fieldType: string, label?: string}>} items
+ * @param {boolean} [dryRun=false]
+ * @param {string} [loginCustomerId]
+ * @returns {Promise<object>}
+ */
+export async function linkAssets(customerId, items, dryRun = false, loginCustomerId) {
+  const cleanCustomerId = String(customerId).replace(/-/g, '');
+  if (!Array.isArray(items) || items.length === 0) throw new Error('Brak komponentów do podpięcia (pusta lista).');
+
+  const problems = [];
+  const fieldTypes = Object.keys(enums.AssetFieldType).filter((k) => !['UNSPECIFIED', 'UNKNOWN'].includes(k));
+  const rows = items.map((it, i) => {
+    const assetId = String(it.assetId ?? '').replace(/[^0-9]/g, '');
+    const fieldType = String(it.fieldType ?? '').trim().toUpperCase();
+    const ref = it.label || `wiersz ${i + 1}`;
+    if (!assetId) problems.push(`${ref}: brak asset_id.`);
+    if (!fieldTypes.includes(fieldType)) problems.push(`${ref}: nieznany field_type "${it.fieldType}".`);
+    return {
+      level: String(it.level ?? '').trim().toLowerCase(),
+      campaignId: String(it.campaignId ?? '').replace(/[^0-9]/g, ''),
+      adGroupId: String(it.adGroupId ?? '').replace(/[^0-9]/g, ''),
+      adGroupName: String(it.adGroupName ?? '').trim(),
+      assetId, fieldType, label: ref,
+    };
+  });
+  await resolveAssetLinkTargets(cleanCustomerId, rows, problems, loginCustomerId);
+  if (problems.length) {
+    throw new Error(`🛑 Zablokowano — ${problems.length} problem(ów) walidacji, nic nie zapisano:\n${problems.map((p) => `  • ${p}`).join('\n')}`);
+  }
+
+  // Read the existing links where the file points. A read failure blocks:
+  // without it a re-run would silently link everything a second time.
+  const parentOf = (r) => r.level === 'campaign' ? r.campaignId : r.level === 'ad_group' ? r.adGroupId : 'acct';
+  const fieldName = Object.fromEntries(Object.entries(enums.AssetFieldType).map(([k, v]) => [v, k]));
+  const existing = new Set();
+  const remember = (level, parent, assetId, ft) => existing.add(`${level}:${parent}|${assetId}|${fieldName[ft] ?? ft}`);
+  const campaignIds = [...new Set(rows.filter((r) => r.level === 'campaign').map((r) => r.campaignId))];
+  const adGroupIds = [...new Set(rows.filter((r) => r.level === 'ad_group').map((r) => r.adGroupId))];
+  if (campaignIds.length) {
+    const res = await runRawQuery(cleanCustomerId, `SELECT campaign.id, asset.id, campaign_asset.field_type FROM campaign_asset WHERE campaign.id IN (${campaignIds.join(',')}) AND campaign_asset.status != 'REMOVED'`, { loginCustomerId });
+    res.forEach((x) => remember('campaign', String(x['campaign.id']), String(x['asset.id']), x['campaign_asset.field_type']));
+  }
+  if (adGroupIds.length) {
+    const res = await runRawQuery(cleanCustomerId, `SELECT ad_group.id, asset.id, ad_group_asset.field_type FROM ad_group_asset WHERE ad_group.id IN (${adGroupIds.join(',')}) AND ad_group_asset.status != 'REMOVED'`, { loginCustomerId });
+    res.forEach((x) => remember('ad_group', String(x['ad_group.id']), String(x['asset.id']), x['ad_group_asset.field_type']));
+  }
+  if (rows.some((r) => r.level === 'customer')) {
+    const res = await runRawQuery(cleanCustomerId, `SELECT asset.id, customer_asset.field_type FROM customer_asset WHERE customer_asset.status != 'REMOVED'`, { loginCustomerId });
+    res.forEach((x) => remember('customer', 'acct', String(x['asset.id']), x['customer_asset.field_type']));
+  }
+
+  // Google refuses advertiser links to assets it generated itself
+  // (CANNOT_LINK_TO_AUTOMATICALLY_CREATED_ASSET) and regenerates them per
+  // campaign anyway — skip them instead of failing the whole atomic batch.
+  const assetIds = [...new Set(rows.map((r) => r.assetId))];
+  const autoCreated = new Set();
+  const assetSource = await runRawQuery(cleanCustomerId, `SELECT asset.id, asset.source FROM asset WHERE asset.id IN (${assetIds.join(',')})`, { loginCustomerId });
+  assetSource.forEach((x) => { if (x['asset.source'] === enums.AssetSource.AUTOMATICALLY_CREATED || x['asset.source'] === 'AUTOMATICALLY_CREATED') autoCreated.add(String(x['asset.id'])); });
+
+  const toCreate = [];
+  const skipped = [];
+  for (const r of rows) {
+    const k = `${r.level}:${parentOf(r)}|${r.assetId}|${r.fieldType}`;
+    if (autoCreated.has(r.assetId)) { skipped.push({ ...r, reason: 'komponent utworzony automatycznie przez Google — nie da się go podpiąć, Google tworzy takie sam' }); continue; }
+    if (existing.has(k)) { skipped.push({ ...r, reason: 'ten komponent jest już podpięty w tym miejscu' }); continue; }
+    existing.add(k);
+    toCreate.push(r);
+  }
+
+  const plan = {
+    toCreate: toCreate.map((r) => ({ level: r.level, parent: parentOf(r), assetId: r.assetId, fieldType: r.fieldType })),
+    skipped: skipped.map((r) => ({ level: r.level, parent: parentOf(r), assetId: r.assetId, fieldType: r.fieldType, reason: r.reason })),
+  };
+  console.log(`[Mutator] ${dryRun ? '[DRY-RUN] ' : ''}Podpięcie komponentów: do podpięcia ${toCreate.length}, pominięte ${skipped.length}...`);
+
+  const customer = getCustomer(cleanCustomerId, loginCustomerId);
+  const mutations = toCreate.map((r) => assetLinkMutation(cleanCustomerId, r, `customers/${cleanCustomerId}/assets/${r.assetId}`, r.fieldType));
+  if (dryRun) {
+    if (!mutations.length) return { success: true, dryRun: true, entity: 'asset_link', toCreate: 0, skipped: skipped.length, plan };
+    const check = await validateWithApi(customer, chunk(mutations));
+    return { success: check.ok, dryRun: true, entity: 'asset_link', toCreate: toCreate.length, skipped: skipped.length, plan, apiValidated: check.ok, apiError: check.error };
+  }
+  if (!mutations.length) return { success: true, dryRun: false, entity: 'asset_link', created: 0, skipped: skipped.length, plan, resourceNames: [] };
+  try {
+    const responses = [];
+    for (const part of chunk(mutations)) responses.push(await customer.mutateResources(part));
+    return { success: true, dryRun: false, entity: 'asset_link', created: toCreate.length, skipped: skipped.length, chunks: responses.length, plan, resourceNames: mutatedResourceNames(responses) };
+  } catch (error) {
+    throw new Error(`Nie udało się podpiąć komponentów: ${unpackError(error)}`);
+  }
 }
 
 /**

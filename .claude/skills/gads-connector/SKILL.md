@@ -224,6 +224,9 @@ node scripts/cli.js --action=update-budget --customer=1234567890 --budget-id=111
 # comma-separated; --match-type is mandatory
 node scripts/cli.js --action=add-negatives --customer=1234567890 --campaign=987654321 --keywords="darmowy,tani,za darmo" --match-type=EXACT
 node scripts/cli.js --action=add-negatives --customer=1234567890 --ad-group=556677889 --keywords="donice drewniane" --match-type=PHRASE
+# ...or to a shared negative keyword list (every campaign attached to it inherits the entry;
+# the simulation names the list and how many campaigns use it; keyword lists only)
+node scripts/cli.js --action=add-negatives --customer=1234567890 --shared-list=7788990011 --keywords="hurtownia" --match-type=PHRASE
 
 # Remove negative keywords (same level, same text AND match type; prints the undo command)
 node scripts/cli.js --action=remove-negatives --customer=1234567890 --campaign=987654321 --keywords="donice betonowe" --match-type=EXACT
@@ -241,7 +244,8 @@ traffic the client does want.
 The carve-out is narrow on purpose: only criteria with `negative = TRUE` and
 `type = KEYWORD` on the one campaign or ad group named; text **and** match type must
 match (`[donice betonowe]` never takes `"donice betonowe"` with it); never positive
-keywords or shared negative lists. A campaign negative and an ad-group negative are
+keywords or shared negative lists (`add-negatives --shared-list` adds to them; removal stays in
+the panel, because one entry acts on many campaigns at once). A campaign negative and an ad-group negative are
 separate — `--campaign` never touches the ad group's list and vice versa. The
 simulation is validated by Google (`validate_only`), entries that are not there are listed as `notFound`,
 and the result always prints the `add-negatives` command that reverses it.
@@ -600,6 +604,11 @@ Google Search only — no search partners, no display. `content_network=true`
 produces a warning, because the display network inside a Search campaign quietly
 eats the budget at much worse rates.
 
+`excluded_geo_targets` (IDs separated by `|`) adds **negative** location
+criteria in the same atomic request — e.g. "Poland minus the big cities":
+`geo_targets=2616`, `excluded_geo_targets=1011419|1011367|...`. An ID that is
+both targeted and excluded blocks the row.
+
 `bidding_strategy` is one of `MAXIMIZE_CLICKS` (default), `MAXIMIZE_CONVERSIONS`,
 `MAXIMIZE_CONVERSION_VALUE`, `MANUAL_CPC`, and each owns exactly one extra knob:
 `cpc_bid_ceiling`, `target_cpa`, `target_roas`, `enhanced_cpc` respectively. A
@@ -665,6 +674,27 @@ node scripts/cli.js --action=create-pmax --account=zielonyogrod --input=pmax.csv
 
 Full flow for a new account: `create-campaigns` → `create-ad-groups` →
 `add-keywords` → `add-ads` → `add-negatives` → the asset actions.
+
+**Copying a campaign** (e.g. the same campaign for another area) is the same
+flow fed from GAQL reads of the source campaign, plus two steps:
+`link-assets` re-links the source's existing assets (sitelinks, callouts,
+images, logo, business name, campaign headlines) without re-creating them, and
+`update-asset-automation` copies the automation switches. Build it PAUSED and
+enable it with `update-status` once negatives and ads are in.
+
+```bash
+node scripts/cli.js --action=link-assets --account=zielonyogrod --input=komponenty.csv
+#  komponenty.csv: level,campaign_id,ad_group_name,asset_id,field_type
+#                  campaign,1234567890,,111222333,SITELINK
+#                  ad_group,1234567890,Donice,444555666,AD_IMAGE
+```
+
+`link-assets` is idempotent per parent + asset + field type (an existing link,
+ENABLED or PAUSED, is skipped) and the dry run is validated by Google. Assets
+**Google created automatically** (`asset.source = AUTOMATICALLY_CREATED`) are
+skipped with a reason: Google refuses advertiser links to them
+(`CANNOT_LINK_TO_AUTOMATICALLY_CREATED_ASSET`) and generates its own for the
+new campaign anyway.
 
 **Two ad-text policies are blocked locally, in every text-bearing action** —
 `add-ads`, `add-demand-gen-ads`, `add-sitelinks`, `add-callouts`,

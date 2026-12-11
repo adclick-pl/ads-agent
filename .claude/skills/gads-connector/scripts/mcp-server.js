@@ -160,13 +160,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: 'gads_add_negative_keywords',
-        description: 'Adds list of negative keywords to a campaign (campaignId) or to a single ad group (adGroupId) — pass exactly one.',
+        description: 'Adds list of negative keywords to a campaign (campaignId), a single ad group (adGroupId) or a shared negative list (sharedSetId) — pass exactly one.',
         inputSchema: {
           type: 'object',
           properties: {
             customerId: { type: 'string', description: '10-digit Google Ads account ID.' },
             campaignId: { type: 'string', description: 'Google Ads campaign numerical ID (campaign-level negatives).' },
             adGroupId: { type: 'string', description: 'Google Ads ad group numerical ID (ad-group-level negatives) — instead of campaignId.' },
+            sharedSetId: { type: 'string', description: 'Shared negative keyword list ID — applies to every campaign the list is attached to. Instead of campaignId/adGroupId.' },
             keywords: { 
               type: 'array', 
               items: { type: 'string' }, 
@@ -253,7 +254,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         data = await updateCampaignBudget(args.customerId, args.budgetId, args.amountStandard, isDryRun(args), undefined, { force: !!args.force });
         break;
       case 'gads_add_negative_keywords':
-        data = await addNegativeKeywords(args.customerId, { campaignId: args.campaignId, adGroupId: args.adGroupId }, args.keywords, isDryRun(args));
+        data = await addNegativeKeywords(args.customerId, { campaignId: args.campaignId, adGroupId: args.adGroupId, sharedSetId: args.sharedSetId }, args.keywords, isDryRun(args));
         break;
       case 'gads_add_negative_placements':
         data = await addAccountNegativePlacements(args.customerId, args.domains, isDryRun(args));

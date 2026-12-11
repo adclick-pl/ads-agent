@@ -1118,6 +1118,14 @@ export function checkCampaignSpec(c) {
   if (!Array.isArray(c.geoTargets) || c.geoTargets.length === 0) reasons.push('Brak lokalizacji docelowej (geo_targets).');
   else c.geoTargets.forEach((g) => { if (!/^\d+$/.test(String(g))) reasons.push(`Lokalizacja "${g}" nie jest numerycznym ID geoTargetConstant.`); });
 
+  // Exclusions carve areas out of the targeted ones ("Poland minus the big cities").
+  // An ID both targeted and excluded is a contradiction Google would reject anyway.
+  const excluded = Array.isArray(c.excludedGeoTargets) ? c.excludedGeoTargets : [];
+  excluded.forEach((g) => {
+    if (!/^\d+$/.test(String(g))) reasons.push(`Wykluczona lokalizacja "${g}" nie jest numerycznym ID geoTargetConstant.`);
+    else if ((c.geoTargets || []).map(String).includes(String(g))) reasons.push(`Lokalizacja ${g} jest jednocześnie docelowa i wykluczona.`);
+  });
+
   if (!Array.isArray(c.languages) || c.languages.length === 0) reasons.push('Brak języka (languages).');
   else c.languages.forEach((l) => { if (!/^\d+$/.test(String(l))) reasons.push(`Język "${l}" nie jest numerycznym ID languageConstant.`); });
 

@@ -54,6 +54,7 @@ import {
   pauseCallouts,
   setAssetLinkStatus,
   addStructuredSnippets,
+  linkAssets,
   addCallAssets,
   addPriceAssets,
   addYoutubeAssets,
@@ -456,8 +457,11 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
   rename-campaign         Zmiana NAZWY kampanii (--campaign=<ID> --name="Nowa nazwa").
                           Odmawia, gdy nazwa jest już zajęta przez inną kampanię
                           (Google wymaga unikalnych nazw wśród nieusuniętych).
-  add-negatives           Negatywne słowa kluczowe w kampanii (--campaign) ALBO w jednej grupie
-                          reklam (--ad-group); --keywords, --match-type.
+  add-negatives           Negatywne słowa kluczowe w kampanii (--campaign), w jednej grupie
+                          reklam (--ad-group) ALBO na liście wspólnej wykluczeń (--shared-list=<ID>,
+                          działa we wszystkich kampaniach, do których lista jest podpięta;
+                          ID: raw-query "SELECT shared_set.id, shared_set.name FROM shared_set
+                          WHERE shared_set.type = NEGATIVE_KEYWORDS"); --keywords, --match-type.
   remove-negatives        Usuwa wykluczające słowa z kampanii albo grupy reklam (--campaign | --ad-group,
                           --keywords, --match-type).
                           Jedyne usuwanie słów w konektorze — dozwolone, bo da się je cofnąć:
@@ -524,9 +528,11 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
                           a nie duplikowany (kwoty nie zmienia — od tego jest update-budget).
                           Tylko --input=mapa.csv (kolumny: campaign_name,budget_amount
                           [,budget_name,status,bidding_strategy,cpc_bid_ceiling,target_cpa,
-                          target_roas,enhanced_cpc,geo_targets,languages,geo_target_type,
-                          search_partners,content_network,eu_political_advertising,
-                          start_date,end_date]).
+                          target_roas,enhanced_cpc,geo_targets,excluded_geo_targets,languages,
+                          geo_target_type,search_partners,content_network,
+                          eu_political_advertising,start_date,end_date]).
+                          excluded_geo_targets = wykluczone lokalizacje (ID rozdzielone |),
+                          np. Polska bez dużych miast: geo_targets=2616 + lista miast.
                           bidding_strategy: MAXIMIZE_CLICKS (domyślnie) | MAXIMIZE_CONVERSIONS |
                           MAXIMIZE_CONVERSION_VALUE | MANUAL_CPC. Domyślnie Polska (2616),
                           polski (1030), obecność w lokalizacji, bez partnerów i sieci reklamowej.
@@ -585,6 +591,13 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
                           starego kodu przechodzą na nowy). Domyślnie nowa promocja =
                           add-promotion-assets + pause-assets starej. Symulacja walidowana
                           przez Google. --assets="ID1,ID2" --promotion-code=NOWYKOD.
+  link-assets             Podpina ISTNIEJĄCE komponenty (po asset_id) na poziomie konta/kampanii/
+                          grupy — bez tworzenia nowych, np. przy kopii kampanii (sitelinki,
+                          objaśnienia, obrazy, logo, nazwa firmy). Idempotentne po miejscu +
+                          asset_id + field_type. Symulacja walidowana przez Google.
+                          --input=mapa.csv (kolumny: level,campaign_id|ad_group_id|ad_group_name,
+                          asset_id,field_type). field_type: SITELINK, CALLOUT, AD_IMAGE,
+                          BUSINESS_LOGO, BUSINESS_NAME, HEADLINE, DESCRIPTION, ...
   add-structured-snippets Dodaje fragmenty strukturalne na poziomie konta/kampanii/grupy.
                           Idempotentne po NAGŁÓWKU na danym poziomie. --input=mapa.csv
                           (kolumny: level,campaign_id|ad_group_id|ad_group_name,header,
@@ -609,7 +622,8 @@ Akcje zapisu (domyślnie SYMULACJA — zapis dopiero z --commit):
   add-ads                 Dodaje reklamy RSA do grup reklam. Idempotentne po TREŚCI: pomija
                           reklamę o tym samym zestawie nagłówków/tekstów i Final URL. Tylko
                           --input=mapa.csv (kolumny: [ad_group_id|campaign_id+ad_group_name],
-                          final_url,headline1..15,description1..4[,path1,path2]).
+                          final_url,headline1..15,description1..4[,path1,path2,final_url_suffix]).
+                          final_url_suffix = parametry doklejane do URL (np. UTM), jak w UI.
                           Przypięcie nagłówka: dopisz "|H1", "|H2" albo "|H3" na końcu
                           komórki (np. "Donice ceramiczne|H1"). Marker nie liczy się do
                           limitu 30 znaków. Bez markera nagłówek rotuje swobodnie.
@@ -1318,10 +1332,10 @@ async function main() {
 
     else if (action === 'add-negatives' || action === 'remove-negatives') {
       // Campaign OR ad-group level. Removal is the one undoable removal — see planNegativeRemoval in safety.js.
-      const target = { campaignId: args.campaign, adGroupId: args['ad-group'] };
+      const target = { campaignId: args.campaign, adGroupId: args['ad-group'], sharedSetId: args['shared-list'] };
       const keywordsString = args.keywords;
-      if (!keywordsString || !!target.campaignId === !!target.adGroupId) {
-        throw new Error(`${action} requires --keywords="fraza1,fraza 2" and exactly one of --campaign=<ID> | --ad-group=<ID>`);
+      if (!keywordsString || Object.values(target).filter(Boolean).length !== 1) {
+        throw new Error(`${action} requires --keywords="fraza1,fraza 2" and exactly one of --campaign=<ID> | --ad-group=<ID> | --shared-list=<ID> (add-negatives only)`);
       }
       // Match type is mandatory — choosing EXACT vs PHRASE vs BROAD must always be a conscious decision.
       const matchType = String(args['match-type'] || '').trim().toUpperCase();
@@ -1518,6 +1532,7 @@ async function main() {
         targetRoas: r.target_roas || '',
         enhancedCpc: r.enhanced_cpc || '',
         geoTargets: r.geo_targets || r.geo || '',
+        excludedGeoTargets: r.excluded_geo_targets || '',
         languages: r.languages || r.language || '',
         geoTargetType: r.geo_target_type || 'PRESENCE',
         euPoliticalAdvertising: r.eu_political_advertising || 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
@@ -1677,6 +1692,23 @@ async function main() {
       console.log(JSON.stringify(result, null, 2));
     }
 
+    else if (action === 'link-assets') {
+      if (!args.input) throw new Error('link-assets wymaga --input=mapa.csv (kolumny: level,campaign_id|ad_group_id|ad_group_name,asset_id,field_type)');
+      const rows = parseCsv(readFileSync(path.resolve(args.input), 'utf8'));
+      if (rows.length === 0) throw new Error(`Plik --input jest pusty lub bez wierszy danych: ${args.input}`);
+      const items = rows.map((r, i) => ({
+        level: r.level,
+        campaignId: r.campaign_id || r.campaign || '',
+        adGroupId: r.ad_group_id || '',
+        adGroupName: r.ad_group_name || r.ad_group || '',
+        assetId: r.asset_id || r.asset || '',
+        fieldType: r.field_type || '',
+        label: `${r.field_type} ${r.asset_id} (wiersz ${i + 2})`,
+      }));
+      const result = await linkAssets(customerId, items, dryRun, loginCustomerId);
+      console.log(JSON.stringify(result, null, 2));
+    }
+
     else if (action === 'add-structured-snippets') {
       if (!args.input) throw new Error('add-structured-snippets wymaga --input=mapa.csv (kolumny: level,campaign_id,ad_group_name|ad_group_id,header,value1..10)');
       const rows = parseCsv(readFileSync(path.resolve(args.input), 'utf8'));
@@ -1808,6 +1840,7 @@ async function main() {
           finalUrl: r.final_url || r.url,
           path1: r.path1 || '',
           path2: r.path2 || '',
+          finalUrlSuffix: r.final_url_suffix || '',
           label: `${r.ad_group_name || r.ad_group_id} (wiersz ${i + 2})`,
         };
       });
