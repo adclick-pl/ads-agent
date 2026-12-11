@@ -1,17 +1,17 @@
 ---
-name: feedback
+name: adsagent-feedback
 description: >
   Wysyła autorom Ads-Agent zgłoszenie błędu albo pomysł na usprawnienie: ustala, czego
   dotyczy, zbiera z rozmowy potrzebny kontekst (skill, komenda, treść błędu), pokazuje
-  dokładnie, co wyśle, i wysyła dopiero po zgodzie. USE WHEN użytkownik mówi "/feedback",
+  dokładnie, co wyśle, i wysyła dopiero po zgodzie. USE WHEN użytkownik mówi "/adsagent-feedback",
   "zgłoś błąd", "coś nie działa, zgłoś to", "mam pomysł na skill", "prześlij uwagę autorom",
   "wyślij feedback". Pokazuje też status wysłanych zgłoszeń (Pro): "status zgłoszenia",
   "co z moim zgłoszeniem", "moje zgłoszenia". NIE używaj do naprawiania błędu w tej sesji — zgłoszenie tylko
   informuje autorów.
-  Triggers: "/feedback", "zgłoś błąd", "zgłoś pomysł", "wyślij uwagę", "status zgłoszenia".
+  Triggers: "/adsagent-feedback", "zgłoś błąd", "zgłoś pomysł", "wyślij uwagę", "status zgłoszenia".
 ---
 
-# Skill: feedback
+# Skill: adsagent-feedback
 
 Jedno zadanie: **przekazać autorom paczki krótkie, zrozumiałe zgłoszenie — bez danych
 klientów.** Mów po polsku, prosto. Komendy uruchamiasz z korzenia projektu.
@@ -40,7 +40,7 @@ może być pusta, `opis` — 1–5 zdań, `kontekst` — komenda, błąd, próby
 ```
 
 ```bash
-node .claude/skills/feedback/scripts/feedback.js --action=podglad --wejscie=feedback-wejscie.json
+node .claude/skills/adsagent-feedback/scripts/feedback.js --action=podglad --wejscie=feedback-wejscie.json
 ```
 
 Skrypt usuwa `feedback-wejscie.json` po odczycie.
@@ -57,7 +57,7 @@ Pokaż użytkownikowi całe `zgloszenie` i zapytaj, czy wysłać. Zmiany → now
 ## Krok 3 — Wyślij (tylko po zgodzie)
 
 ```bash
-node .claude/skills/feedback/scripts/feedback.js --action=wyslij --plik=<plik z podglądu>
+node .claude/skills/adsagent-feedback/scripts/feedback.js --action=wyslij --plik=<plik z podglądu>
 ```
 
 `stan: wyslane` → podziękuj i podaj `numer` zgłoszenia. Inny stan → przekaż `komunikat`
@@ -68,7 +68,7 @@ node .claude/skills/feedback/scripts/feedback.js --action=wyslij --plik=<plik z 
 Gdy użytkownik pyta, co z jego zgłoszeniami:
 
 ```bash
-node .claude/skills/feedback/scripts/feedback.js --action=moje
+node .claude/skills/adsagent-feedback/scripts/feedback.js --action=moje
 ```
 
 `stan: ok` → wypisz krótko każde: numer, data, skrót opisu, status i notatkę autorów.

@@ -2,9 +2,9 @@
 /**
  * Zgłoszenie błędu albo pomysłu do autorów Ads-Agent. Uruchamiany z korzenia projektu.
  *
- *   node .claude/skills/feedback/scripts/feedback.js --action=podglad --wejscie=feedback-wejscie.json
- *   node .claude/skills/feedback/scripts/feedback.js --action=wyslij --plik=<ścieżka z podglądu>
- *   node .claude/skills/feedback/scripts/feedback.js --action=moje      (tylko Pro: status własnych zgłoszeń)
+ *   node .claude/skills/adsagent-feedback/scripts/feedback.js --action=podglad --wejscie=feedback-wejscie.json
+ *   node .claude/skills/adsagent-feedback/scripts/feedback.js --action=wyslij --plik=<ścieżka z podglądu>
+ *   node .claude/skills/adsagent-feedback/scripts/feedback.js --action=moje      (tylko Pro: status własnych zgłoszeń)
  *
  * `podglad` czyta JSON { rodzaj, skill, opis, kontekst, mail } z pliku --wejscie (i usuwa ten plik)
  * albo ze standardowego wejścia,

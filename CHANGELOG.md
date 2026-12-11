@@ -7,6 +7,15 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ---
 
+## 2026-12-11
+
+### Zmiany
+
+- **Zgłoszenia wysyłasz teraz poleceniem `/adsagent-feedback`** (`adsagent-feedback`, wcześniej
+  `feedback`). `/feedback` to wbudowane polecenie Claude Code i przejmowało wywołanie, więc
+  zgłoszenie nie trafiało do autorów paczki. Działają też zwykłe prośby: „zgłoś błąd”,
+  „wyślij feedback”, „status zgłoszenia”.
+
 ## 2026-12-10
 
 ### Nowe
