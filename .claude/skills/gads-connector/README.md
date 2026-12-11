@@ -130,7 +130,7 @@ node scripts/cli.js --action=get-search-terms --customer=1234567890 --days=90 --
 1. **Google Cloud project** — create one at [console.cloud.google.com](https://console.cloud.google.com), then enable the **Google Ads API**. The project starts with **Test** access (test accounts only).
 2. **OAuth client** — *APIs & Services → Credentials → Create credentials → OAuth client ID → Desktop app*. Copy the `client_id` and `client_secret`.
 3. **API access level** — in the **same** project open the **Google Ads API Overview** page → *Upgrade access level* → *Apply for access*. **Explorer** (often granted automatically) works on production accounts with a daily operation limit; **Basic** requires brand verification first. Developer tokens and the API Center in Google Ads are no longer used for this.
-4. **Refresh token** — put `client_id` + `client_secret` in `.env`, then run `node scripts/auth.js`. It opens a browser, you authorize the Google account that has access to the ads accounts, and it prints (and offers to save) the `refresh_token`.
+4. **Refresh token** — put `client_id` + `client_secret` in `.env`, then run `node scripts/auth.js` (a thin wrapper over the shared `google-auth` skill). It prints a consent link; you authorize the Google account that has access to the ads accounts, and the token lands in the `google-auth` store (`~/.ads-agent/google/<email>.json`).
 5. **Customer IDs** — your 10-digit account numbers (dashes optional, stripped automatically).
 
 ## MCP server
@@ -198,7 +198,7 @@ The connector is built so an AI agent can touch a live Google Ads account
 
 | Error | Cause / fix |
 |---|---|
-| `invalid_grant` | Refresh token expired or revoked → re-run `node scripts/auth.js`. |
+| `INVALID_GRANT` („Logowanie konta Google … wygasło i wystarczy je odnowić”) | The Google login expired (every 7 days for an OAuth app in “Testing” — routine) or was revoked. The connector hands it over to `google-auth`, which marks the token invalid; renew the login with the command printed in the message (`../google-auth/SKILL.md`). |
 | `PERMISSION_DENIED` | Missing/incorrect `GADS_LOGIN_CUSTOMER_ID` for an MCC child account, or the OAuth user lacks access. |
 | `CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION` (older API versions: `DEVELOPER_TOKEN_NOT_APPROVED`) | The Cloud project that owns the OAuth client only has Test access → apply for Explorer on its Google Ads API Overview page, or use an OAuth client from the project that already has access. |
 | `Missing required ... configuration` | `.env` not filled in / not found — check it's in this folder. |

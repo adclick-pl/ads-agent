@@ -2172,7 +2172,8 @@ async function main() {
     }
   } catch (error) {
     if (jsonMode) {
-      console.error(JSON.stringify({ error: error.message }));
+      // `code` (e.g. INVALID_GRANT from google-auth) lets a calling agent or script tell an expired login from other errors.
+      console.error(JSON.stringify(typeof error.code === 'string' ? { error: error.message, code: error.code } : { error: error.message }));
     } else {
       console.error(`\n❌ Błąd:\n${error.message}`);
     }

@@ -11,6 +11,21 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 
 ### Zmiany
 
+- **Raport wykluczeń haseł w rozmowie** (`gads-wykluczenia-hasel`). W aplikacji Claude na
+  komputer i na claude.ai agent pokazuje podsumowanie raportu prosto w rozmowie: cztery liczby
+  i najdroższe hasła do wykluczenia, w kolorach aplikacji (jasny i ciemny motyw). Pełny raport
+  zostaje w pliku, a agent zawsze podaje ścieżkę. W terminalu i w VS Code raport sam otwiera się
+  w przeglądarce domyślnej (także na Windows, gdzie kliknięcie pliku `.html` potrafi otworzyć
+  Notatnik). Raport pokazuje się dopiero po ocenie AI, czyli w drugim przebiegu.
+
+- **Wygasłe logowanie Google to teraz zwykłe odnowienie** (`gads-connector`, `google-auth`).
+  Gdy logowanie wygaśnie (przy aplikacji OAuth w trybie „Testing” co 7 dni), konektor
+  Google Ads nie zwraca już gołego `Google Ads query failed: invalid_grant`, tylko
+  przekazuje sprawę do `google-auth`: komunikat „Logowanie konta Google … wygasło
+  i wystarczy je odnowić” z gotową komendą logowania. Tak samo w zapytaniach, zmianach
+  na koncie, liście kont, w wierszu poleceń i w serwerze MCP. Agent od razu podaje link
+  do logowania i przypomina, żeby zaznaczyć wszystkie pola zgody.
+
 - **Zgłoszenia wysyłasz teraz poleceniem `/adsagent-feedback`** (`adsagent-feedback`, wcześniej
   `feedback`). `/feedback` to wbudowane polecenie Claude Code i przejmowało wywołanie, więc
   zgłoszenie nie trafiało do autorów paczki. Działają też zwykłe prośby: „zgłoś błąd”,

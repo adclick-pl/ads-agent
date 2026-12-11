@@ -43,8 +43,11 @@ Jeśli użytkownik nie podał, zapytaj. Konto: alias z `.claude/accounts.json`, 
 (bez listy kont skrypt szuka konta po nazwie).
 
 ```bash
-node ".claude/skills/gads-wykluczenia-hasel/scripts/wykluczenia-hasel.js" --account=1234567890 --open
+node ".claude/skills/gads-wykluczenia-hasel/scripts/wykluczenia-hasel.js" --account=1234567890
 ```
+
+Masz narzędzie `show_widget` (aplikacja Claude na komputer, claude.ai)? Dodaj `--widget` —
+w obu przebiegach (patrz „Pokaż raport” w KROK 3).
 
 Uruchamiaj z korzenia pakietu (tam, gdzie `package.json`) — wtedy skrypt sam znajdzie
 `.claude/accounts.json`. Raport trafia do `Konta Google Ads/{alias}/Optymalizacja/`, opis oferty
@@ -237,12 +240,22 @@ a nie tylko wobec całej oferty.
 ### Przebieg 2 — uruchom skrypt ponownie
 
 Ta sama komenda. Teraz skrypt wczyta `-negatives.json` → ocenione hasła trafią do list
-jako sygnał „ocena AI". Dodaj `--open`, żeby otworzyć raport.
+jako sygnał „ocena AI". Raport pokazuje się dopiero w tym przebiegu (KROK 3).
 
 Czas: ~20–60 s na przebieg + SERP-check subagentów (~30–60 s, bo równolegle) + Twoja ocena.
 Jeśli `terms` puste — pomiń ocenę, przebieg 1 to już finalny raport.
 
-## KROK 3 — Podaj wynik
+## KROK 3 — Pokaż raport i podaj wynik
+
+**Pokaż raport** — sposób zależy od tego, jakie masz narzędzia:
+- **Masz `show_widget`** (aplikacja Claude na komputer, claude.ai): skrypt uruchomiony z `--widget`
+  nie otwiera przeglądarki, tylko wypisuje podsumowanie między `<!-- WIDGET … -->` a `<!-- /WIDGET -->`.
+  Przed pierwszym widgetem w sesji wywołaj `read_me` tego narzędzia. Fragment przekaż **bez zmian**
+  jako kod widgetu. Pełny raport w przeglądarce tylko na prośbę:
+  `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`.
+- **Nie masz `show_widget`** (terminal, VS Code): bez flag skrypt sam otwiera raport w przeglądarce.
+- **Inne środowisko:** pokaż raport tak, jak pozwalają Twoje narzędzia.
+- **Zawsze** podaj ścieżkę pliku z linii `✅ Raport zapisany: …`.
 
 Przeczytaj raport ze **ścieżki, którą skrypt wypisał** w logu (`✅ Raport zapisany: …`) i streść
 użytkownikowi: ile haseł pewnych, ile do sprawdzenia, jaki koszt z 30 dni tego dotyczy
@@ -392,7 +405,10 @@ zostaje na nowe tematy.
 | `--kontekst` | ścieżka do `kontekst.md` (domyślnie `Konta Google Ads/{alias}/Kontekst/kontekst.md`) |
 | `--typ` | `ecom` \| `leadgen` — nadpisuje `config.json`. Bez ustawienia skrypt wypisze WARN i zakłada leadgen — normalnie typ ustala KROK 1,5. |
 | `--cel-roas` | docelowy ROAS (ecom) — nadpisuje `targetRoas` z `config.json` |
-| `--open` | otwórz raport po wygenerowaniu; później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>` |
+| `--widget` | nie otwieraj przeglądarki; wypisz podsumowanie dla `show_widget` (KROK 3) |
+| `--nie-otwieraj` | tylko zapisz raport; później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>` |
+
+Bez tych flag raport otwiera się w przeglądarce sam — dopiero w przebiegu z oceną AI.
 
 **Typ konta** ustala się w kolejności: flaga → `config.json` (`businessType`) →
 frontmatter `kontekst.md` (`typ:`). Bez żadnego z tych źródeł skrypt idzie leadgenem
@@ -417,8 +433,10 @@ celu 3,5 lądowało wśród kandydatów tylko dlatego, że Brand ma średnią 9.
 |---|---|
 | `scripts/wykluczenia-hasel.js` | CLI, pobranie danych, orkiestracja, pliki wymiany |
 | `scripts/analiza.js` | logika sygnałów — czyste funkcje, zero I/O |
-| `scripts/raport-html.js` | raport HTML (tabele, lista do skopiowania) |
+| `scripts/raport-html.js` | raport HTML (tabele, lista do skopiowania) i podsumowanie do widgetu |
 | `scripts/motyw.js` | motyw jasny/ciemny i przełącznik (samodzielna kopia, wspólna dla raportów) |
+| `scripts/widget.js` | podsumowanie dla `show_widget` i koniec skryptu: widget, przeglądarka albo sam zapis (samodzielna kopia) |
+| `scripts/otworz.js` | otwieranie raportu w przeglądarce domyślnej, także na Windows (samodzielna kopia) |
 | `scripts/format.js` | formatery pl-PL, waluta konta, okna czasowe |
 | `scripts/connector.js` | **jedyne** miejsce ze ścieżką do konektora `gads-connector` |
 

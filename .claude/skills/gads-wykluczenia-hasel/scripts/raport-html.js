@@ -14,6 +14,7 @@
 import { fmt, fmtMoney, fmtPeriod } from './format.js';
 import { yearOf, poziomSygnalu } from './analiza.js';
 import { motywDomyslny, motywHead, przyciskMotywu, motywSkrypt } from './motyw.js';
+import { fragmentWidgetu } from './widget.js';
 
 // Ile wierszy pokazujemy w jednej tabeli. Listy bywają ogromne (samo PMax potrafi
 // dać ponad tysiąc kandydatów), a są posortowane wg kosztu — poniżej progu mowa
@@ -396,4 +397,47 @@ ${PAGE_SCRIPT}
 ${motywSkrypt()}
 </body>
 </html>`;
+}
+
+// ============================================================
+// PODSUMOWANIE DO ROZMOWY (widget)
+// ============================================================
+
+/**
+ * Skrót raportu, który Claude pokazuje w rozmowie (show_widget). Te same dane co
+ * buildReport: cztery liczby i najdroższe pewne (bez pewnych — najdroższe do sprawdzenia).
+ */
+export function podsumowanieWidget({
+    accountName, isEcom, dates, kampanie, hasel, kosztCalosc, ocenionychAI,
+    juzWykluczone = { hasel: 0, koszt: 0 }
+}) {
+    const zKampania = (pole) => kampanie.flatMap(k => k[pole].map(c => ({ c, camp: k.camp })));
+    const pewne = zKampania('pewne');
+    const doSprawdzenia = zKampania('doSprawdzenia');
+    const bronione = kampanie.reduce((s, k) => s + k.bronione.length, 0);
+    const koszt = (lista) => lista.reduce((s, x) => s + x.c.row.cost, 0);
+    const udzial = kosztCalosc > 0 ? (koszt(pewne) + koszt(doSprawdzenia)) / kosztCalosc * 100 : 0;
+    const lista = pewne.length || !doSprawdzenia.length
+        ? { tytul: 'Pewne — do wykluczenia', zrodlo: pewne, pusta: 'Brak haseł z pewnym sygnałem do wykluczenia.' }
+        : { tytul: 'Do sprawdzenia — najdroższe', zrodlo: doSprawdzenia };
+    // Widget powstaje dopiero po ocenie AI (wykluczenia-hasel.js), więc „czeka na ocenę" tu nie pada.
+    const ocena = ocenionychAI > 0 ? `Ocena AI: ${fmt(ocenionychAI)} haseł ocenionych z kontekstem oferty.` : '';
+    return fragmentWidgetu({
+        tytul: `Wykluczenia haseł — ${accountName}`,
+        podtytul: `${fmtPeriod(dates.days30.start, dates.days30.end)} · ${isEcom ? 'e-commerce' : 'lead gen'} · ${fmt(hasel)} haseł, koszt ${fmtMoney(kosztCalosc)}`,
+        kpi: [
+            { etykieta: 'Pewne — do wykluczenia', wartosc: fmt(pewne.length), opis: `${fmtMoney(koszt(pewne))} / 30 dni`, ton: pewne.length ? 'z' : 'd' },
+            { etykieta: 'Do sprawdzenia', wartosc: fmt(doSprawdzenia.length), opis: `${fmtMoney(koszt(doSprawdzenia))} / 30 dni`, ton: doSprawdzenia.length ? 'o' : '' },
+            { etykieta: 'Udział w koszcie konta', wartosc: `${fmt(udzial, 1)}%`, opis: 'obie listy razem' },
+            { etykieta: 'Obronione wynikiem rocznym', wartosc: fmt(bronione), opis: 'rok trzyma cel' },
+        ],
+        listy: [{
+            tytul: lista.tytul,
+            kolumny: ['Hasło', 'Kampania', { nazwa: 'Koszt 30 dni', prawo: true }, { nazwa: 'Konw. 30 dni', prawo: true }],
+            wiersze: [...lista.zrodlo].sort((a, b) => b.c.row.cost - a.c.row.cost)
+                .map(({ c, camp }) => [c.row.term, camp, fmtMoney(c.row.cost), fmt(c.row.conversions, 1)]),
+            pusta: lista.pusta,
+        }],
+        uwagi: [`Już wykluczone na koncie: ${fmt(juzWykluczone.hasel)} (pominięte). ${ocena} Listy do wklejenia w Google Ads są w pełnym raporcie.`],
+    });
 }

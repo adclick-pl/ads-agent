@@ -17,7 +17,7 @@
  * Skrypt niczego nie zmienia na koncie — tylko czyta.
  *
  * Użycie:
- *   node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--open]
+ *   node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--widget|--nie-otwieraj]
  *
  * Opcje:
  *   --account       alias z `.claude/accounts.json` albo 10-cyfrowy customer ID (wymagane)
@@ -26,12 +26,15 @@
  *   --kontekst      ścieżka do kontekst.md (domyślnie: Konta Google Ads/{alias}/Kontekst/kontekst.md)
  *   --typ           ecom | leadgen — nadpisuje config.json (bez tego: WARN + leadgen)
  *   --cel-roas      docelowy ROAS (ecom) — nadpisuje targetRoas z config.json
- *   --open          otwórz raport po wygenerowaniu (otworz.js)
+ *   --widget        nie otwieraj przeglądarki; wypisz podsumowanie dla show_widget (widget.js)
+ *   --nie-otwieraj  tylko zapis raportu
+ *   Domyślnie raport otwiera się w przeglądarce (otworz.js), ale dopiero po ocenie AI.
+ *   --open zostaje dla zgodności (bez skutku).
  */
 
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'fs';
 import { join, isAbsolute, resolve, dirname } from 'path';
-import { otworzRaport } from './otworz.js';
+import { pokazRaport } from './widget.js';
 
 import { runRawQuery, domenaZReklam, getSearchTerms, znajdzKonto, accountSlug, clientsDir } from './connector.js';
 import { fmt, fmtMoney, setCurrency, getDates, formatDate } from './format.js';
@@ -42,7 +45,7 @@ import {
     knownTopicsFromStatus, isKnownTopic, progKlikniec, yearKey, AI_PEWNOSC_PROG,
     konwersjeRoczne, MIN_KONW_ROK, czyWykluczone, negatywyKampanii,
 } from './analiza.js';
-import { buildReport } from './raport-html.js';
+import { buildReport, podsumowanieWidget } from './raport-html.js';
 
 // ============================================================
 // ARGUMENTY
@@ -57,7 +60,7 @@ const args = process.argv.slice(2).reduce((acc, arg) => {
 }, {});
 
 if (!args.account) {
-    console.error('Użycie: node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--open]');
+    console.error('Użycie: node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--widget|--nie-otwieraj]');
     process.exit(1);
 }
 
@@ -932,7 +935,7 @@ async function main() {
     const suma = (pole) => kampanie.reduce((s, k) => s + k[pole].length, 0);
     console.log(`\n   ✓ Pewne: ${suma('pewne')} · Do sprawdzenia: ${suma('doSprawdzenia')} · Obronione rokiem: ${suma('bronione')} · Kampanii z kandydatami: ${kampanie.filter(k => k.pewne.length || k.doSprawdzenia.length).length}`);
 
-    const html = buildReport({
+    const daneRaportu = {
         accountName: account.name,
         isEcom,
         industry: branza,
@@ -946,19 +949,23 @@ async function main() {
         ocenionychAI: aiNegatives.size,
         niepewnychDoOceny: uncertain.count,
         juzWykluczone
-    });
+    };
+    const html = buildReport(daneRaportu);
 
     const outputPath = join(outputDir, `${dateStr}-wykluczenia.html`);
     writeFileSync(outputPath, html, 'utf8');
     console.log(`\n✅ Raport zapisany: ${outputPath}`);
 
-    if (uncertain.count > 0 && aiNegatives.size === 0) {
+    // Raport pokazujemy dopiero z oceną AI — pierwszy przebieg to krok roboczy. Plik oceny
+    // może mieć pustą listę (AI niczego nie wykluczyło), więc liczy się jego obecność.
+    if (uncertain.count > 0 && !existsSync(join(outputDir, `${dateStr}-wykluczenia-negatives.json`))) {
         console.log(`\n   ℹ Ocena AI jeszcze nie doszła. Przeczytaj ${uncertain.path},`);
         console.log(`     oceń hasła (SERP-check najdroższych zleć subagentom), zapisz`);
         console.log(`     ${dateStr}-wykluczenia-negatives.json i uruchom skrypt ponownie.`);
+        return;
     }
 
-    if (args.open) otworzRaport(outputPath);
+    pokazRaport(outputPath, podsumowanieWidget(daneRaportu), args);
 }
 
 main().catch(err => {

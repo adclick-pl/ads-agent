@@ -266,6 +266,21 @@ export function getCredentials(service, selector) {
   return { clientId, clientSecret, refreshToken: acct.refresh_token, email: acct.email, label: acct.label };
 }
 
+/**
+ * The one wording of an expired login (`INVALID_GRANT`). An app in "Testing"
+ * expires logins every 7 days, so this is routine, not a failure — the message
+ * says so first. Connectors whose token is not in this store (`.env`, yaml)
+ * call it without `email`.
+ */
+export function expiredLoginError({ email, services = ['ads'] } = {}) {
+  return new AuthError(
+    'INVALID_GRANT',
+    `Logowanie ${email ? `konta Google ${email}` : 'do Google'} wygasło i wystarczy je odnowić (invalid_grant).\n` +
+      `Przyczyna: aplikacja OAuth w trybie „Testing” wygasza logowanie co 7 dni — to normalne. Rzadziej: zmiana hasła, cofnięty dostęp, 6 miesięcy bez użycia.\n` +
+      `Odnów logowanie (skill google-auth): node "${CLI}" --action=auth --services=${services.join(',')}${email ? ` --account=${email}` : ''}`
+  );
+}
+
 const memo = new Map();
 
 /** A fresh access token for the service. Cached in memory and on disk until 60 s before expiry. */
@@ -295,12 +310,7 @@ export async function getAccessToken(service, selector) {
   if (!res.ok || !data.access_token) {
     if (data.error === 'invalid_grant') {
       markInvalid(acct.email, acct.refresh_token, data.error_description);
-      throw new AuthError(
-        'INVALID_GRANT',
-        `Token konta ${acct.email} został unieważniony (${data.error_description || 'invalid_grant'}).\n` +
-          `Przyczyny: aplikacja OAuth w trybie „Testing” (logowanie wygasa co 7 dni — to normalne), zmiana hasła (tokeny z Gmailem), cofnięty dostęp, 6 miesięcy bez użycia.\n` +
-          `Autoryzuj ponownie: node "${CLI}" --action=auth --services=${acct.services.join(',')} --account=${acct.email}`
-      );
+      throw expiredLoginError({ email: acct.email, services: acct.services });
     }
     throw new Error(`Odświeżenie tokena ${acct.email} nie powiodło się: ${data.error_description || data.error || res.status}`);
   }

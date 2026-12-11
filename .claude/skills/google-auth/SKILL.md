@@ -67,9 +67,19 @@ node "$CLI" --action=sync-exports
 
 Jeśli `status` pokazuje „token wygaśnie …”, aplikacja OAuth jest w trybie „Testing”
 (odbiorcy External). Tak zostaje — aplikacji nie publikujemy, bo publikacja wymaga strony
-głównej i polityki prywatności. Po wygaśnięciu konektor zgłasza `INVALID_GRANT` z gotową
-komendą `--action=auth … --account=<email>`: uruchom `listen` w tle, podaj użytkownikowi link,
-on klika. Aplikacja Internal (konto Google Workspace) tokenów nie wygasza.
+głównej i polityki prywatności. Aplikacja Internal (konto Google Workspace) tokenów nie wygasza.
+
+Po wygaśnięciu konektor (np. `gads-connector`) zgłasza `INVALID_GRANT` z komunikatem
+„Logowanie konta Google … wygasło i wystarczy je odnowić” i gotową komendą
+`--action=auth … --account=<email>`. To rutynowe odnowienie, nie awaria. Wtedy:
+
+1. Powiedz użytkownikowi jednym zdaniem, że logowanie do Google wygasło i trzeba je odnowić.
+2. Od razu uruchom `listen` w tle, potem komendę `auth` z komunikatu, i podaj link.
+3. Przypomnij: na ekranie zgód zaznacz wszystkie pola (Google bywa, że zostawia je odznaczone).
+4. Po kliknięciu wróć do przerwanego zadania.
+
+Nie opisuj tego jako błędu ani awarii i nie szukaj obejść innym połączeniem (np. innym
+serwerem MCP Google Ads) — jedyną drogą jest odnowienie logowania.
 
 Tak samo postępujesz, gdy token unieważni zmiana hasła (tokeny z Gmailem), cofnięcie dostępu
 albo 6 miesięcy bez użycia.

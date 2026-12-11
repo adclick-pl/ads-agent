@@ -51,6 +51,10 @@ This skill is the low-level *connection layer* those workflows can build on.
    `~/google-ads.yaml` (if present) is rewritten with the default account's refresh
    token after every authorization. A client managed from another Google login:
    set `"googleAccount": "<email>"` on its entry in `.claude/accounts.json`.
+   When a login later expires (every 7 days for an OAuth app in “Testing”), every
+   action stops with `INVALID_GRANT` and the `google-auth` message „Logowanie konta Google …
+   wygasło i wystarczy je odnowić”. That is a routine renewal — follow `google-auth`
+   (`../google-auth/SKILL.md` → „Tokeny wygasające co 7 dni”), not a fix in this connector.
 3. **Test the live connection:**
    ```bash
    node scripts/cli.js --action=test-connection
