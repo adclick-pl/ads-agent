@@ -11,10 +11,9 @@
  * więc „drogo" w jednej znaczy co innego niż w drugiej.
  */
 
-import { fmt, fmtMoney, fmtPeriod, getCurrency } from './format.js';
+import { fmt, fmtMoney, fmtPeriod } from './format.js';
 import { yearOf } from './analiza.js';
 import { motywDomyslny, motywHead, przyciskMotywu, motywSkrypt } from './motyw.js';
-import { fragmentWidgetu } from './widget.js';
 
 // Ile wierszy pokazujemy w jednej tabeli. Listy bywają ogromne (samo PMax potrafi
 // dać ponad tysiąc kandydatów), a są posortowane wg kosztu — poniżej progu mowa
@@ -171,7 +170,6 @@ const opisRekomendacji = (r) => `${r.decyzja}${r.decyzja === 'Wyklucz' ? ` ${r.n
 
 // Wiersz hasła: nazwa, plakietka decyzji i jedno zdanie, a pod spodem liczby z 30 dni i z roku
 // w dwóch krótkich liniach — bez szerokiej tabeli, która nie mieści się w wąskim oknie.
-// Ten sam układ rysuje szablon widgetu (SZABLON_WIDGETU) — teksty linii muszą się zgadzać.
 
 // Jedno zdanie przy decyzji: uzasadnienie rekomendacji, a bez niego powody ze skryptu.
 function zdanie(c) {
@@ -250,7 +248,7 @@ function copyBox(list, id, label) {
 // jednego pewnego hasła, raport otwierałby się w całości zwinięty i wyglądał na pusty.
 const progKampanii = (k) => k.minKlikniec ? `Kampania produktowa — pod uwagę brane tylko hasła z min. ${k.minKlikniec} kliknięciami w 30 dniach.` : '';
 
-// Nagłówek sekcji kampanii — wspólny dla raportu i widgetu.
+// Nagłówek sekcji kampanii.
 function naglowekKampanii(k) {
     const maPewne = k.pewne.length > 0;
     const kosztKandydatow = [...k.pewne, ...k.doSprawdzenia].reduce((s, c) => s + c.row.cost, 0);
@@ -290,7 +288,7 @@ function campSection(k, isEcom, yearMap, idx, rozwin = false) {
 // RAPORT
 // ============================================================
 
-// Kafelki podsumowania — wspólne dla raportu i widgetu: [etykieta, wartość, podpis, ton].
+// Kafelki podsumowania: [etykieta, wartość, podpis, ton].
 function kafelki({ kampanie, hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone = { hasel: 0, koszt: 0 } }) {
     const wszystkie = (pole) => kampanie.flatMap(k => k[pole]);
     const koszt = (l) => l.reduce((s, c) => s + c.row.cost, 0);
@@ -391,80 +389,30 @@ ${motywSkrypt()}
 }
 
 // ============================================================
-// RAPORT W ROZMOWIE (widget)
+// ODPOWIEDŹ W CZACIE (tabele markdown)
 // ============================================================
 
-// Szablon widgetu: ten sam układ co plik raportu — nagłówek, podsumowanie, sekcja na kampanię
-// z dwiema listami haseł i listą do wklejenia, lista zbiorcza. Sekcje zawsze rozwinięte (widget
-// nie zna <details>). Wiersz hasła jak w pliku (candidateRow): nazwa, plakietka, jedno zdanie,
-// dwie linie liczb — teksty linii liczone jak w linieMetryk. Wiersz w danych:
-// [hasło, wyśw., klik., koszt, konw., wartość, rok: [koszt, konw., wartość, klik.] | 0, zdanie, plakietka: [opis, ton] | 0]
-const STYL_WIDGETU = `.aw .c{border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin:0 0 10px}
-.aw .w{padding:8px 0;border-bottom:1px solid var(--border)}.aw .w:last-child{border-bottom:none}
-.aw .w .p{margin-left:6px}.aw .zd{font-size:13px;margin-top:2px}.aw .w .m{margin:1px 0}`;
+// Komórka tabeli markdown: `|` i nowe linie rozbiłyby wiersz.
+const komorka = (t) => String(t ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-const SZABLON_WIDGETU = `var e=D.e,o='';
-function pc(a,b,d){return f(b>0?a/b*100:0,d)+'%'}
-function wy(c,k,v){return e?'ROAS '+(c>0?f(v/c,2):'–'):'koszt konw. '+(k>0?m(c/k):'–')}
-function wiersz(w){var y=w[6],r=w[8];
-var d='30 dni: '+f(w[1])+' wyśw. · '+f(w[2])+' klik. · '+m(w[3])+' · CTR '+pc(w[2],w[1],2)+' · '+f(w[4],1)+' konw.'+(e?' · wartość '+m(w[5]):'')+' · '+wy(w[3],w[4],w[5])+' · wsp. konw. '+pc(w[4],w[2],1);
-var k=y?'Rok: '+m(y[0])+' · '+f(y[1],1)+' konw. · '+wy(y[0],y[1],y[2])+' · wsp. konw. '+pc(y[1],y[3],1):'Rok: brak danych';
-return '<div class="w"><b>'+h(w[0])+'</b>'+(r?'<span class="p '+r[1]+'">'+h(r[0])+'</span>':'')+'<div class="zd">'+h(w[7])+'</div><div class="m">'+h(d)+'</div><div class="m">'+h(k)+'</div></div>'}
-function tab(t,l,n,pusta){o+='<h3>'+t+' ('+f(l.n)+')</h3>';
-if(!l.w.length){o+='<p class="m">'+pusta+'</p>';return}
-if(n)o+='<p class="m">'+h(n)+'</p>';
-o+=l.w.map(wiersz).join('')}
-function kop(t,l){if(l.length)o+='<h3>'+t+' ('+l.length+')</h3><pre>'+h(l.join('\\n'))+'</pre>'}
-o+='<h2>'+h(D.konto)+' <span class="p">'+(e?'ecommerce':'leadgen')+'</span></h2><p class="s">Wykluczające słowa kluczowe — kandydaci'+(D.branza?' · '+h(D.branza):'')
-+' · okres oceny: '+h(D.o30)+' · kontekst roczny: '+h(D.oRok)+' · wygenerowano: '+h(D.gen)+'</p>';
-o+='<h3>Podsumowanie</h3><div class="k">'+D.kpi.map(function(k){return '<div class="'+k[3]+'"><span>'+h(k[0])+'</span><b>'+h(k[1])+'</b><span>'+h(k[2])+'</span></div>'}).join('')+'</div>';
-o+='<h3>Hasła do wykluczenia — per kampania</h3>';
-if(!D.kampanie.length)o+='<p class="m">✓ Żadna kampania nie ma kandydatów do wykluczenia.</p>';
-D.kampanie.forEach(function(k){o+='<div class="c"><b>'+h(k.n)+'</b> '+(k.t?'<span class="p">'+h(k.t)+'</span> ':'')+'<span class="p'+(k.mp?' z':'')+'">'+h(k.badge)+'</span><span class="sub">'+h(k.meta)+'</span>';
-if(k.prog)o+='<p class="m">'+h(k.prog)+'</p>';
-tab('Pewne — do wykluczenia',k.p,k.pn,'✓ Brak haseł z pewnym sygnałem do wykluczenia.');
-tab('Do sprawdzenia — decyduje człowiek',k.s,k.sn,'✓ Brak haseł do ręcznego sprawdzenia.');
-kop('Do skopiowania — pewne z tej kampanii',k.kop);o+='</div>'});
-if(D.bez.length)o+='<p class="m">Bez kandydatów ('+D.bez.length+'): '+D.bez.map(h).join(' · ')+'</p>';
-if(D.wsz)kop('Do skopiowania — pewne ze wszystkich kampanii',D.wsz);
-o+='<p class="m">Dokument roboczy. Wykluczenia dodajesz sam w Google Ads — raport niczego nie zmienia na koncie.</p>';
-R.innerHTML=o;`;
+// Powód w tabeli: decyzja z rekomendacji i to samo jedno zdanie co w raporcie HTML.
+const powodOdpowiedzi = (c) => (c.rekomendacja ? `${opisRekomendacji(c.rekomendacja)} — ` : '') + zdanie(c);
 
 /**
- * Raport w rozmowie (show_widget): ten sam układ i te same pozycje co plik raportu
- * (buildReport), jako dane JSON + szablon. Każdy wiersz ma plakietkę decyzji i jedno zdanie.
- * Zwraca obiekt z widget.js (html, rozmiar danych i szablonu).
+ * Odpowiedź skilla w czacie: „Pewne”, potem „Do sprawdzenia”, w każdej części podnagłówek na
+ * kampanię (te same kampanie co w raporcie) i tabela: słowo kluczowe | koszt 30 dni | powód.
+ * Wszystkie hasła, bez przycinania; kampania bez haseł w danej części — „brak”.
  */
-export function widgetRaportu({
-    accountName, isEcom, industry, dates, kampanie, yearMap,
-    hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone = { hasel: 0, koszt: 0 }
-}) {
-    // Kwoty do grosza, konwersje do tysięcznych (bywają ułamkowe) — liczby w liniach wychodzą
-    // takie same jak w pliku.
-    const r2 = (n) => Math.round((n || 0) * 100) / 100;
-    const r3 = (n) => Math.round((n || 0) * 1000) / 1000;
-    const wiersz = (c) => {
-        const t = c.row, y = yearOf(yearMap, t), r = c.rekomendacja;
-        return [t.term, t.impressions, t.clicks, r2(t.cost), r3(t.conversions), r2(t.value),
-            y ? [r2(y.cost), r3(y.conversions), r2(y.value), y.clicks] : 0,
-            zdanie(c), r ? [opisRekomendacji(r), TON_DECYZJI[r.decyzja]] : 0];
-    };
-    const tabela = (list) => ({ w: list.slice(0, MAX_WIERSZY).map(wiersz), n: list.length });
+export function odpowiedzMarkdown({ kampanie }) {
     const zKandydatami = kampanie.filter(k => k.pewne.length || k.doSprawdzenia.length);
-    const pewne = kampanie.flatMap(k => k.pewne);
-    const dane = {
-        waluta: getCurrency(), e: isEcom ? 1 : 0, konto: accountName, branza: industry || '',
-        o30: fmtPeriod(dates.days30.start, dates.days30.end), oRok: fmtPeriod(dates.days365.start, dates.days365.end),
-        gen: new Date().toLocaleDateString('pl-PL'),
-        kpi: kafelki({ kampanie, hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone }),
-        kampanie: zKandydatami.map(k => {
-            const { maPewne, badge, meta } = naglowekKampanii(k);
-            return { n: k.camp, t: k.typ || '', badge, meta, mp: maPewne ? 1 : 0, prog: progKampanii(k),
-                p: tabela(k.pewne), pn: notkaUciecia(k.pewne), s: tabela(k.doSprawdzenia), sn: notkaUciecia(k.doSprawdzenia),
-                kop: doWklejenia(k.pewne) };
-        }),
-        bez: kampanie.filter(k => !k.pewne.length && !k.doSprawdzenia.length).map(k => k.camp),
-        wsz: pewne.length && zKandydatami.length > 1 ? doWklejenia(pewne) : null,
-    };
-    return fragmentWidgetu({ dane, styl: STYL_WIDGETU, rysuj: SZABLON_WIDGETU });
+    const czesc = (tytul, pole) => [`## ${tytul}`, '', ...zKandydatami.flatMap(k => [
+        `### ${komorka(k.camp)}`, '',
+        ...(k[pole].length
+            ? ['| Słowo kluczowe | Koszt (30 dni) | Powód |', '|---|---:|---|',
+                ...k[pole].map(c => `| ${komorka(c.row.term)} | ${fmtMoney(c.row.cost)} | ${komorka(powodOdpowiedzi(c))} |`)]
+            : ['brak']),
+        '',
+    ])];
+    if (!zKandydatami.length) return 'Żadna kampania nie ma kandydatów do wykluczenia.\n';
+    return [...czesc('Pewne', 'pewne'), ...czesc('Do sprawdzenia', 'doSprawdzenia')].join('\n').trimEnd() + '\n';
 }

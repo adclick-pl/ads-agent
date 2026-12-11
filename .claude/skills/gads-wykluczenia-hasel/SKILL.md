@@ -46,9 +46,6 @@ Jeśli użytkownik nie podał, zapytaj. Konto: alias z `.claude/accounts.json`, 
 node ".claude/skills/gads-wykluczenia-hasel/scripts/wykluczenia-hasel.js" --account=1234567890
 ```
 
-Masz narzędzie `show_widget` (aplikacja Claude na komputer, claude.ai)? Dodaj `--widget` —
-w obu przebiegach (patrz „Pokaż raport” w KROK 3).
-
 Uruchamiaj z korzenia pakietu (tam, gdzie `package.json`) — wtedy skrypt sam znajdzie
 `.claude/accounts.json`. Raport trafia do `Konta Google Ads/{alias}/Optymalizacja/`, opis oferty
 czytany jest z `Konta Google Ads/{alias}/Kontekst/kontekst.md`, a cele z `Konta Google Ads/{alias}/config.json`.
@@ -233,7 +230,7 @@ a nie tylko wobec całej oferty.
    gdy hasło to marka konkurencji albo temat zupełnie spoza oferty — skrócone do rdzenia, który
    niesie znaczenie (`"nazwakonkurenta"`, a nie `"nazwakonkurenta pl"`), i tylko gdy rdzeń nie
    wytnie trafionych zapytań. `Zostaw` i `Do decyzji` nie trafiają do listy do wklejenia.
-   Ten sam tekst pokazuje się w widgecie i w pełnym raporcie.
+   Ten sam tekst pokazuje się w raporcie HTML i w odpowiedzi (KROK 3).
 
 5. **Konserwatywnie.** Wyrzucenie dobrego hasła kosztuje klienta po cichu, zostawienie
    słabego kosztuje kilka złotych. Przy braku pewności — nie wykluczaj i nie zawyżaj
@@ -257,18 +254,37 @@ jako sygnał „ocena AI". Raport pokazuje się dopiero w tym przebiegu (KROK 3)
 Czas: ~20–60 s na przebieg + SERP-check subagentów (~30–60 s, bo równolegle) + Twoja ocena.
 Jeśli `terms` i `doRekomendacji` są puste — pomiń ocenę, przebieg 1 to już finalny raport.
 
-## KROK 3 — Pokaż raport i podaj wynik
+## KROK 3 — Odpowiedz tabelami i podaj ścieżkę raportu
 
-**Pokaż raport** — sposób zależy od tego, jakie masz narzędzia:
-- **Masz `show_widget`** (aplikacja Claude na komputer, claude.ai): uruchom skrypt z `--widget` (w obu
-  przebiegach) — nie otwiera przeglądarki, tylko wypisuje raport w rozmowie między `<!-- WIDGET … -->`
-  a `<!-- /WIDGET -->`: ten sam układ co plik (podsumowanie, kampanie, obie listy haseł, listy do wklejenia),
-  każde hasło z decyzją i jednym zdaniem. To mały szablon i dane JSON — przed pierwszym widgetem w sesji
-  wywołaj `read_me` tego narzędzia, a fragment przekaż **bez zmian** jako kod widgetu. Pełny raport
-  w przeglądarce tylko na prośbę: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`.
-- **Nie masz `show_widget`** (terminal, VS Code): bez flag skrypt sam otwiera raport w przeglądarce.
-- **Inne środowisko:** pokaż raport tak, jak pozwalają Twoje narzędzia.
-- **Zawsze** podaj ścieżkę pliku z linii `✅ Raport zapisany: …`.
+**Odpowiedź to tabele ze skryptu.** Po ocenie AI drugi przebieg wypisuje na końcu gotowy markdown
+między `<!-- ODPOWIEDŹ -->` a `<!-- /ODPOWIEDŹ -->` (przy bardzo długiej odpowiedzi — ścieżkę pliku
+`{data}-wykluczenia-odpowiedz.md`). Wklej go jako odpowiedź, a pod nim ścieżkę do raportu HTML
+z linii `✅ Raport zapisany: …`. Wygląda tak:
+
+```markdown
+## Pewne
+
+### Kampania_1
+
+| Słowo kluczowe | Koszt (30 dni) | Powód |
+|---|---:|---|
+| hasło przykładowe | 12,40 zł | Wyklucz [hasło przykładowe] — jedno zdanie uzasadnienia. |
+
+### Kampania_2
+
+brak
+
+## Do sprawdzenia
+
+### Kampania_1
+
+| Słowo kluczowe | Koszt (30 dni) | Powód |
+|---|---:|---|
+| inne hasło przykładowe | 8,10 zł | Zostaw — jedno zdanie uzasadnienia. |
+```
+
+Raport HTML zapisuje się w folderze klienta i otwiera w przeglądarce sam (bez `--nie-otwieraj`);
+później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`.
 
 ---
 
@@ -408,10 +424,9 @@ zostaje na nowe tematy.
 | `--kontekst` | ścieżka do `kontekst.md` (domyślnie `Konta Google Ads/{alias}/Kontekst/kontekst.md`) |
 | `--typ` | `ecom` \| `leadgen` — nadpisuje `config.json`. Bez ustawienia skrypt wypisze WARN i zakłada leadgen — normalnie typ ustala KROK 1,5. |
 | `--cel-roas` | docelowy ROAS (ecom) — nadpisuje `targetRoas` z `config.json` |
-| `--widget` | nie otwieraj przeglądarki; wypisz raport dla `show_widget` (KROK 3) |
 | `--nie-otwieraj` | tylko zapisz raport; później: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>` |
 
-Bez tych flag raport otwiera się w przeglądarce sam — dopiero w przebiegu z oceną AI.
+Bez tej flagi raport otwiera się w przeglądarce sam — dopiero w przebiegu z oceną AI.
 
 **Typ konta** ustala się w kolejności: flaga → `config.json` (`businessType`) →
 frontmatter `kontekst.md` (`typ:`). Bez żadnego z tych źródeł skrypt idzie leadgenem
@@ -436,9 +451,8 @@ celu 3,5 lądowało wśród kandydatów tylko dlatego, że Brand ma średnią 9.
 |---|---|
 | `scripts/wykluczenia-hasel.js` | CLI, pobranie danych, orkiestracja, pliki wymiany |
 | `scripts/analiza.js` | logika sygnałów — czyste funkcje, zero I/O |
-| `scripts/raport-html.js` | raport HTML (tabele, lista do skopiowania), rekomendacje i ten sam raport jako widget (dane + szablon) |
+| `scripts/raport-html.js` | raport HTML (listy haseł, lista do skopiowania), rekomendacje i odpowiedź w czacie (tabele markdown) |
 | `scripts/motyw.js` | motyw jasny/ciemny i przełącznik (samodzielna kopia, wspólna dla raportów) |
-| `scripts/widget.js` | fragment dla `show_widget` (style, dane JSON, szablon) i koniec skryptu: widget, przeglądarka albo sam zapis (samodzielna kopia) |
 | `scripts/otworz.js` | otwieranie raportu w przeglądarce domyślnej, także na Windows (samodzielna kopia) |
 | `scripts/format.js` | formatery pl-PL, waluta konta, okna czasowe |
 | `scripts/connector.js` | **jedyne** miejsce ze ścieżką do konektora `gads-connector` |

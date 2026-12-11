@@ -17,7 +17,7 @@
  * Skrypt niczego nie zmienia na koncie — tylko czyta.
  *
  * Użycie:
- *   node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--widget|--nie-otwieraj]
+ *   node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--nie-otwieraj]
  *
  * Opcje:
  *   --account       alias z `.claude/accounts.json` albo 10-cyfrowy customer ID (wymagane)
@@ -26,15 +26,15 @@
  *   --kontekst      ścieżka do kontekst.md (domyślnie: Konta Google Ads/{alias}/Kontekst/kontekst.md)
  *   --typ           ecom | leadgen — nadpisuje config.json (bez tego: WARN + leadgen)
  *   --cel-roas      docelowy ROAS (ecom) — nadpisuje targetRoas z config.json
- *   --widget        nie otwieraj przeglądarki; wypisz podsumowanie dla show_widget (widget.js)
  *   --nie-otwieraj  tylko zapis raportu
- *   Domyślnie raport otwiera się w przeglądarce (otworz.js), ale dopiero po ocenie AI.
+ *   Domyślnie raport otwiera się w przeglądarce (otworz.js), ale dopiero po ocenie AI;
+ *   wtedy też na końcu wyjścia są tabele markdown — odpowiedź skilla w czacie.
  *   --open zostaje dla zgodności (bez skutku).
  */
 
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'fs';
 import { join, isAbsolute, resolve, dirname } from 'path';
-import { pokazRaport } from './widget.js';
+import { otworzRaport } from './otworz.js';
 
 import { runRawQuery, domenaZReklam, getSearchTerms, znajdzKonto, accountSlug, clientsDir } from './connector.js';
 import { fmt, fmtMoney, setCurrency, getDates, formatDate } from './format.js';
@@ -45,7 +45,7 @@ import {
     knownTopicsFromStatus, isKnownTopic, progKlikniec, yearKey, AI_PEWNOSC_PROG,
     konwersjeRoczne, MIN_KONW_ROK, czyWykluczone, negatywyKampanii,
 } from './analiza.js';
-import { buildReport, widgetRaportu, dolaczRekomendacje, MAX_WIERSZY } from './raport-html.js';
+import { buildReport, odpowiedzMarkdown, dolaczRekomendacje, MAX_WIERSZY } from './raport-html.js';
 
 // ============================================================
 // ARGUMENTY
@@ -60,7 +60,7 @@ const args = process.argv.slice(2).reduce((acc, arg) => {
 }, {});
 
 if (!args.account) {
-    console.error('Użycie: node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--widget|--nie-otwieraj]');
+    console.error('Użycie: node wykluczenia-hasel.js --account={alias|ID} [--out=<folder>] [--kontekst=<plik>] [--nie-otwieraj]');
     process.exit(1);
 }
 
@@ -686,9 +686,9 @@ function writeUncertainTerms(outputDir, dateStr, uncertainTerms, meta) {
     return { path: p, count: payload.terms.length, serp: Math.min(payload.terms.length, SERP_CHECK_COUNT) };
 }
 
-// Kandydaci, którzy pokażą się w raporcie i w widgecie (każda tabela do MAX_WIERSZY), idą do
+// Kandydaci, którzy pokażą się w raporcie (każda tabela do MAX_WIERSZY), idą do
 // pliku wymiany jako „doRekomendacji” — Claude daje każdemu rekomendację przed drugim
-// przebiegiem, żeby ten sam tekst był w widgecie i w pełnym raporcie. Zwraca ich liczbę.
+// przebiegiem, żeby ten sam tekst był w raporcie i w odpowiedzi w czacie. Zwraca ich liczbę.
 function dopiszDoRekomendacji(sciezka, kampanie) {
     const wpisy = (pole) => kampanie.flatMap(k => k[pole].slice(0, MAX_WIERSZY).map(c => ({ c, camp: k.camp })))
         .sort((a, b) => b.c.row.cost - a.c.row.cost)
@@ -996,7 +996,7 @@ async function main() {
     console.log(`\n✅ Raport zapisany: ${outputPath}`);
 
     // Raport pokazujemy dopiero z oceną AI — pierwszy przebieg to krok roboczy: hasła do
-    // oceny i kandydaci, którzy trafią do widgetu, czekają na rekomendację Claude. Plik oceny
+    // oceny i kandydaci, którzy trafią do raportu, czekają na rekomendację Claude. Plik oceny
     // może mieć puste listy (AI niczego nie wykluczyło), więc liczy się jego obecność.
     const doRekomendacji = dopiszDoRekomendacji(uncertain.path, kampanie);
     if ((uncertain.count > 0 || doRekomendacji > 0) && !existsSync(plikOceny)) {
@@ -1007,7 +1007,18 @@ async function main() {
         return;
     }
 
-    pokazRaport(outputPath, widgetRaportu(daneRaportu), args);
+    // Odpowiedź w czacie: gotowe tabele markdown do wklejenia. Bardzo długie (duże konto) idą do
+    // pliku obok raportu — wyjście polecenia w Claude Code bywa ucinane.
+    const odpowiedz = odpowiedzMarkdown(daneRaportu);
+    if (odpowiedz.length > 20000) {
+        const plikOdpowiedzi = join(outputDir, `${dateStr}-wykluczenia-odpowiedz.md`);
+        writeFileSync(plikOdpowiedzi, odpowiedz, 'utf8');
+        console.log(`\n   Odpowiedź (tabele markdown, ${odpowiedz.split('\n').length} wierszy): ${plikOdpowiedzi}`);
+    } else {
+        console.log(`\n<!-- ODPOWIEDŹ -->\n${odpowiedz}<!-- /ODPOWIEDŹ -->`);
+    }
+
+    if (!args['nie-otwieraj']) otworzRaport(outputPath);
 }
 
 main().catch(err => {
