@@ -220,21 +220,20 @@ a nie tylko wobec całej oferty.
                       "uzasadnienie": "jedno krótkie zdanie"}]}
    ```
 
-   `powod` trafia wprost do kolumny „Uwagi", `serp` decyduje o podpisie („ocena AI" vs
+   `powod` jest zdaniem przy haśle, gdy rekomendacja nie ma uzasadnienia, `serp` decyduje o podpisie („ocena AI" vs
    „ocena AI + SERP"), a **`pewnosc` rozstrzyga, czy hasło trafi do „pewnych" (≥ 80),
    czy do „do sprawdzenia"**. Prostszy format `{"negative": ["hasło"]}` też działa —
    takie hasła lądują w „do sprawdzenia", bo nie deklarują pewności.
 
    **`rekomendacje` — dla KAŻDEGO hasła z `doRekomendacji`** (kandydaci, którzy będą w raporcie)
    **i każdego, które wpisujesz do `negative`.** `decyzja`: `Wyklucz` / `Zostaw` / `Do decyzji`;
-   `uzasadnienie` — jedno zdanie dla właściciela konta (co to za ruch i dlaczego tak), bez
-   powtarzania liczb z `powod`, które raport pokazuje obok. Przy `Wyklucz` pole `negatyw` to
+   `uzasadnienie` — jedyne zdanie przy haśle w raporcie (zastępuje powód ze skryptu): dla
+   właściciela konta, co to za ruch i dlaczego taka decyzja. Przy `Wyklucz` pole `negatyw` to
    dokładnie to, co trafi do listy do wklejenia: domyślnie ścisłe `[hasło]`; do wyrażenia —
    gdy hasło to marka konkurencji albo temat zupełnie spoza oferty — skrócone do rdzenia, który
    niesie znaczenie (`"nazwakonkurenta"`, a nie `"nazwakonkurenta pl"`), i tylko gdy rdzeń nie
    wytnie trafionych zapytań. `Zostaw` i `Do decyzji` nie trafiają do listy do wklejenia.
-   Ten sam tekst pokazuje się w widgecie i w pełnym raporcie — rekomendacji nie piszesz drugi
-   raz w czacie.
+   Ten sam tekst pokazuje się w widgecie i w pełnym raporcie.
 
 5. **Konserwatywnie.** Wyrzucenie dobrego hasła kosztuje klienta po cichu, zostawienie
    słabego kosztuje kilka złotych. Przy braku pewności — nie wykluczaj i nie zawyżaj
@@ -263,19 +262,13 @@ Jeśli `terms` i `doRekomendacji` są puste — pomiń ocenę, przebieg 1 to ju�
 **Pokaż raport** — sposób zależy od tego, jakie masz narzędzia:
 - **Masz `show_widget`** (aplikacja Claude na komputer, claude.ai): uruchom skrypt z `--widget` (w obu
   przebiegach) — nie otwiera przeglądarki, tylko wypisuje raport w rozmowie między `<!-- WIDGET … -->`
-  a `<!-- /WIDGET -->`: ten sam układ co plik (podsumowanie, kampanie, obie tabele, listy do wklejenia),
-  każde hasło z powodem i rekomendacją. To mały szablon i dane JSON — przed pierwszym widgetem w sesji
+  a `<!-- /WIDGET -->`: ten sam układ co plik (podsumowanie, kampanie, obie listy haseł, listy do wklejenia),
+  każde hasło z decyzją i jednym zdaniem. To mały szablon i dane JSON — przed pierwszym widgetem w sesji
   wywołaj `read_me` tego narzędzia, a fragment przekaż **bez zmian** jako kod widgetu. Pełny raport
   w przeglądarce tylko na prośbę: `node .claude/skills/gads-wykluczenia-hasel/scripts/otworz.js <plik>`.
 - **Nie masz `show_widget`** (terminal, VS Code): bez flag skrypt sam otwiera raport w przeglądarce.
 - **Inne środowisko:** pokaż raport tak, jak pozwalają Twoje narzędzia.
 - **Zawsze** podaj ścieżkę pliku z linii `✅ Raport zapisany: …`.
-
-**Tekst w czacie nie dubluje raportu.** Po widgecie (albo otwartym raporcie) napisz krótko tylko:
-co użytkownik ma zrobić dalej (wkleić listę w kampanii X, rozstrzygnąć hasła „Do decyzji”)
-i co zapisałeś w folderze klienta (`status-kierowanie.md`, `kontekst.md`). Bez tabeli haseł,
-bez powtarzania rekomendacji — są w raporcie. Przypomnij, że wykluczenia dodaje sam — skrypt
-niczego nie zmienia na koncie.
 
 ---
 
@@ -285,15 +278,16 @@ niczego nie zmienia na koncie.
 (z kosztem), jaki to udział w koszcie konta, ile haseł obronił wynik roczny, stan oceny AI.
 
 **Sekcja per kampania** (zwijana, kampanie z największym kosztem kandydatów na górze),
-a w każdej **dwie tabele**:
+a w każdej **dwie listy haseł**:
 
 1. **Pewne — do wykluczenia** — sygnał potwierdzony danymi
 2. **Do sprawdzenia — decyduje człowiek** — sygnał niepotwierdzony
 
-Obie posortowane wg kosztu i z pełnymi metrykami: blok **30 dni** (Wyśw. · Kliknięcia ·
-Koszt · CTR · Konw. · [ecom: Wart. konw. + ROAS | leadgen: Koszt konw.] · Wsp. konw.),
-blok **roczny** (metryki wynikowe) i kolumna **„Uwagi"** z powodami — czerwone = sygnał
-pewny, szare = do sprawdzenia; na górze „Uwag” rekomendacja z oceny AI (decyzja, negatyw, jedno zdanie). Maksymalnie 100 wierszy na tabelę; ucięcie zawsze opisane.
+Obie posortowane wg kosztu. Każde hasło: nazwa, plakietka decyzji (Wyklucz z negatywem /
+Zostaw / Do decyzji) i jedno zdanie — uzasadnienie rekomendacji, a bez niego powody ze skryptu.
+Pod spodem dwie linie liczb: **30 dni** (wyśw. · klik. · koszt · CTR · konw. · [ecom: wartość +
+ROAS | leadgen: koszt konw.] · wsp. konw.) i **rok** (koszt · konw. · ROAS albo koszt konw. ·
+wsp. konw.). Maksymalnie 100 haseł na listę; ucięcie zawsze opisane.
 
 Podział na kampanie jest i w analizie, i w prezentacji, bo wykluczające dodaje się
 w koncie per kampania, a benchmark („drogo") jest lokalny dla kampanii. Nagłówek sekcji

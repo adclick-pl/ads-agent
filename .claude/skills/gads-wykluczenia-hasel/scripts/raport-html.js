@@ -12,7 +12,7 @@
  */
 
 import { fmt, fmtMoney, fmtPeriod, getCurrency } from './format.js';
-import { yearOf, poziomSygnalu } from './analiza.js';
+import { yearOf } from './analiza.js';
 import { motywDomyslny, motywHead, przyciskMotywu, motywSkrypt } from './motyw.js';
 import { fragmentWidgetu } from './widget.js';
 
@@ -64,26 +64,21 @@ const PAGE_CSS = `
   [data-theme="dark"] .kpi-red .kpi-value { color: #f87171; }
   [data-theme="dark"] .kpi-amber .kpi-value { color: #fbbf24; }
 
-  .st-table-wrap { overflow-x: auto; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 8px; }
-  .st-table { width: 100%; border-collapse: collapse; font-size: 0.85em; }
-  .st-table th { background: var(--th-bg); padding: 7px 8px; font-size: 0.75em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text2); border-bottom: 2px solid var(--border); text-align: left; }
-  .st-table td { padding: 7px 8px; border-bottom: 1px solid var(--border2); color: var(--text); vertical-align: top; }
-  .st-table tr:last-child td { border-bottom: none; }
-  .st-table tr:hover td { background: var(--hover); }
-  .right { text-align: right; }
-  .term-col { max-width: 260px; word-break: break-word; font-weight: 600; }
-  .camp-col { max-width: 160px; font-size: 0.9em; color: var(--text2); }
-  .reason-col { max-width: 420px; }
-  .rek { font-size: 0.85em; margin: 0 0 4px; line-height: 1.45; }
-  .yr-col { background: var(--surface2); }
-  .st-table th.yr-col { filter: brightness(1.06); }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; }
-  .st-red { background: rgba(239,68,68,0.10); }
-  .st-yellow { background: rgba(234,179,8,0.10); }
-
-  .reason-tag { display: inline-block; font-size: 0.78em; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; padding: 2px 7px; margin: 2px 3px 2px 0; color: var(--text2); line-height: 1.5; }
-  .tag-bad { background: rgba(239,68,68,0.10); border-color: rgba(239,68,68,0.30); color: #dc2626; }
-  [data-theme="dark"] .tag-bad { color: #f87171; }
+  /* Wiersz hasła: nazwa + plakietka + zdanie, pod spodem dwie linie liczb. */
+  .kw-list { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+  .kw { padding: 10px 14px; border-bottom: 1px solid var(--border2); }
+  .kw:last-child { border-bottom: none; }
+  .kw-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .kw-term { font-weight: 600; word-break: break-word; }
+  .kw-pill { font-size: 0.78em; border-radius: 4px; padding: 1px 8px; background: var(--surface2); border: 1px solid var(--border); color: var(--text2); white-space: nowrap; }
+  .kw-pill.z { background: rgba(239,68,68,0.10); border-color: rgba(239,68,68,0.30); color: #dc2626; }
+  .kw-pill.o { background: rgba(234,179,8,0.12); border-color: rgba(234,179,8,0.35); color: #a16207; }
+  .kw-pill.d { background: rgba(34,197,94,0.10); border-color: rgba(34,197,94,0.30); color: #15803d; }
+  [data-theme="dark"] .kw-pill.z { color: #f87171; }
+  [data-theme="dark"] .kw-pill.o { color: #fbbf24; }
+  [data-theme="dark"] .kw-pill.d { color: #4ade80; }
+  .kw-zd { font-size: 0.88em; margin-top: 3px; line-height: 1.45; }
+  .kw-l { font-size: 0.8em; color: var(--text2); margin-top: 2px; font-variant-numeric: tabular-nums; }
 
   /* Kampania jako <details>: kliknięcie w nagłówek zwija/rozwija tabele. */
   .camp-section { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
@@ -132,7 +127,6 @@ function toggleAllCamps(btn) {
 const esc = (s) => String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const tag = (text, bad = false) => `<span class="reason-tag${bad ? ' tag-bad' : ''}">${esc(text)}</span>`;
 
 // Adnotacja o słowie kluczowym idzie PIERWSZA: to ona tłumaczy, dlaczego hasło z pewnym
 // sygnałem obok siedzi mimo wszystko w „do sprawdzenia".
@@ -175,77 +169,40 @@ const opisRekomendacji = (r) => `${r.decyzja}${r.decyzja === 'Wyklucz' ? ` ${r.n
 // TABELA KANDYDATÓW
 // ============================================================
 
-// Nagłówek dwupoziomowy — bez niego kolumny „Konw." z dwóch okien byłyby nie do odróżnienia.
-// Kolumny „Kampania" nie ma: tabela żyje wewnątrz sekcji swojej kampanii.
-function tableHeader(isEcom) {
-    const cur = isEcom ? 8 : 7;
-    const grp = 'font-size:0.68em;letter-spacing:0.08em;border-bottom:1px solid var(--border)';
-    const wynikowe30 = isEcom
-        ? '<th class="right">Wart. konw.</th><th class="right">ROAS</th><th class="right">Wsp. konw.</th>'
-        : '<th class="right">Koszt konw.</th><th class="right">Wsp. konw.</th>';
-    const wynikoweRok = '<th class="right yr-col">Koszt</th><th class="right yr-col">Konw.</th>'
-        + (isEcom ? '<th class="right yr-col">ROAS</th>' : '<th class="right yr-col">Koszt konw.</th>')
-        + '<th class="right yr-col">Wsp. konw.</th>';
-    return `<tr>
-        <th colspan="2"></th>
-        <th colspan="${cur}" class="right" style="${grp}">OSTATNIE 30 DNI</th>
-        <th colspan="4" class="right yr-col" style="${grp}">OSTATNI ROK (365 DNI)</th>
-        <th></th>
-      </tr>
-      <tr>
-        <th style="width:16px"></th><th>Hasło</th>
-        <th class="right">Wyśw.</th><th class="right">Kliknięcia</th><th class="right">Koszt</th>
-        <th class="right">CTR</th><th class="right">Konw.</th>${wynikowe30}
-        ${wynikoweRok}
-        <th>Uwagi</th>
-      </tr>`;
+// Wiersz hasła: nazwa, plakietka decyzji i jedno zdanie, a pod spodem liczby z 30 dni i z roku
+// w dwóch krótkich liniach — bez szerokiej tabeli, która nie mieści się w wąskim oknie.
+// Ten sam układ rysuje szablon widgetu (SZABLON_WIDGETU) — teksty linii muszą się zgadzać.
+
+// Jedno zdanie przy decyzji: uzasadnienie rekomendacji, a bez niego powody ze skryptu.
+function zdanie(c) {
+    if (c.rekomendacja?.uzasadnienie) return c.rekomendacja.uzasadnienie;
+    return [...(c.jestSlowemKluczowym ? [SLOWO_KLUCZOWE] : []), ...c.reasons.map(r => r.text)].join('; ');
 }
 
-function yearCells(y, isEcom) {
-    const dash = '<td class="right yr-col"><span style="color:var(--text3)">–</span></td>';
-    if (!y) return dash.repeat(4);
-    const conv = `<td class="right yr-col"><strong>${fmtMoney(y.cost)}</strong></td>`
-        + `<td class="right yr-col">${fmt(y.conversions, 1)}</td>`;
-    const cvr = `<td class="right yr-col">${fmt(y.clicks > 0 ? (y.conversions / y.clicks * 100) : 0, 1)}%</td>`;
-    if (isEcom) {
-        const roas = y.cost > 0 ? y.value / y.cost : null;
-        return conv + `<td class="right yr-col">${roas !== null ? fmt(roas, 2) : '–'}</td>` + cvr;
-    }
-    const cpa = y.conversions > 0 ? y.cost / y.conversions : null;
-    return conv + `<td class="right yr-col">${cpa !== null ? fmtMoney(cpa) : '–'}</td>` + cvr;
+// Dwie linie liczb: 30 dni i rok (rok bez danych → „Rok: brak danych”).
+export function linieMetryk(t, y, isEcom) {
+    const proc = (a, b, d) => `${fmt(b > 0 ? a / b * 100 : 0, d)}%`;
+    const wynik = (cost, conv, value) => isEcom
+        ? `ROAS ${cost > 0 ? fmt(value / cost, 2) : '–'}`
+        : `koszt konw. ${conv > 0 ? fmtMoney(cost / conv) : '–'}`;
+    const d30 = `30 dni: ${fmt(t.impressions)} wyśw. · ${fmt(t.clicks)} klik. · ${fmtMoney(t.cost)} · CTR ${proc(t.clicks, t.impressions, 2)}`
+        + ` · ${fmt(t.conversions, 1)} konw.${isEcom ? ` · wartość ${fmtMoney(t.value)}` : ''} · ${wynik(t.cost, t.conversions, t.value)}`
+        + ` · wsp. konw. ${proc(t.conversions, t.clicks, 1)}`;
+    const rok = y
+        ? `Rok: ${fmtMoney(y.cost)} · ${fmt(y.conversions, 1)} konw. · ${wynik(y.cost, y.conversions, y.value)} · wsp. konw. ${proc(y.conversions, y.clicks, 1)}`
+        : 'Rok: brak danych';
+    return [d30, rok];
 }
 
-function candidateRow(c, isEcom, yearMap, pewny) {
-    const t = c.row;
-    const y = yearOf(yearMap, t);
-    const ctr = t.impressions > 0 ? (t.clicks / t.impressions * 100) : 0;
-    const cvr = t.clicks > 0 ? (t.conversions / t.clicks * 100) : 0;
-    const wynikowe = isEcom
-        ? `<td class="right">${fmtMoney(t.value)}</td>
-           <td class="right">${t.cost > 0 ? fmt(t.value / t.cost, 2) : '–'}</td>
-           <td class="right">${fmt(cvr, 1)}%</td>`
-        : `<td class="right">${t.conversions > 0 ? fmtMoney(t.cost / t.conversions) : '–'}</td>
-           <td class="right">${fmt(cvr, 1)}%</td>`;
-    // Adnotacja o słowie kluczowym idzie PIERWSZA i zawsze na szaro: to ona tłumaczy,
-    // dlaczego hasło z pewnym sygnałem obok siedzi mimo wszystko w „do sprawdzenia".
+function candidateRow(c, isEcom, yearMap) {
     const r = c.rekomendacja;
-    const uwagi = [
-        ...(r ? [`<div class="rek"><strong>Rekomendacja: ${esc(opisRekomendacji(r))}</strong>${r.uzasadnienie ? ` — ${esc(r.uzasadnienie)}` : ''}</div>`] : []),
-        ...(c.jestSlowemKluczowym ? [tag(SLOWO_KLUCZOWE, false)] : []),
-        ...c.reasons.map(x => tag(x.text, poziomSygnalu(x, y) === 'pewny'))
-    ].join('');
-    return `<tr class="${pewny ? 'st-red' : 'st-yellow'}">
-        <td style="width:16px;padding-right:0"><span class="dot" style="background:${pewny ? '#ef4444' : '#eab308'}"></span></td>
-        <td class="term-col">${esc(t.term)}</td>
-        <td class="right">${fmt(t.impressions)}</td>
-        <td class="right">${fmt(t.clicks)}</td>
-        <td class="right"><strong>${fmtMoney(t.cost)}</strong></td>
-        <td class="right">${fmt(ctr, 2)}%</td>
-        <td class="right">${fmt(t.conversions, 1)}</td>
-        ${wynikowe}
-        ${yearCells(y, isEcom)}
-        <td class="reason-col">${uwagi}</td>
-      </tr>`;
+    const [d30, rok] = linieMetryk(c.row, yearOf(yearMap, c.row), isEcom);
+    return `<div class="kw">
+        <div class="kw-top"><span class="kw-term">${esc(c.row.term)}</span>${r ? `<span class="kw-pill ${TON_DECYZJI[r.decyzja]}">${esc(opisRekomendacji(r))}</span>` : ''}</div>
+        <div class="kw-zd">${esc(zdanie(c))}</div>
+        <div class="kw-l">${esc(d30)}</div>
+        <div class="kw-l">${esc(rok)}</div>
+      </div>`;
 }
 
 // Ucięcie tabeli (MAX_WIERSZY) opisane słowami — ten sam tekst w raporcie i w widgecie.
@@ -259,17 +216,10 @@ function notkaUciecia(list) {
     return `Pokazano ${MAX_WIERSZY} z ${list.length} (wg kosztu malejąco) — pominięte ${ucieto} ${opisOgona} w 30 dniach.`;
 }
 
-function candidateTable(list, isEcom, yearMap, pewny) {
-    const widoczne = list.slice(0, MAX_WIERSZY);
+function candidateTable(list, isEcom, yearMap) {
     const notkaTekst = notkaUciecia(list);
     const notka = notkaTekst ? `<div class="panel-desc">${esc(notkaTekst)}</div>` : '';
-    return notka + `
-      <div class="st-table-wrap">
-        <table class="st-table">
-          <thead>${tableHeader(isEcom)}</thead>
-          <tbody>${widoczne.map(c => candidateRow(c, isEcom, yearMap, pewny)).join('')}</tbody>
-        </table>
-      </div>`;
+    return notka + `<div class="kw-list">${list.slice(0, MAX_WIERSZY).map(c => candidateRow(c, isEcom, yearMap)).join('')}</div>`;
 }
 
 // Lista gotowa do wklejenia w Google Ads. Dopasowanie ŚCISŁE (`[hasło]`), bo
@@ -279,19 +229,16 @@ function candidateTable(list, isEcom, yearMap, pewny) {
 // w dopasowaniu z rekomendacji (domyślnie ścisłe).
 const doWklejenia = (list) => [...new Set(list.filter(c => !c.rekomendacja || c.rekomendacja.decyzja === 'Wyklucz').map(negatywDla))];
 
-function copyBox(list, id, label, opis) {
+function copyBox(list, id, label) {
     const terms = doWklejenia(list);
     if (!terms.length) return '';
     return `
       <div class="panel-label">${esc(label)} (${terms.length})</div>
-      <div class="panel-desc">${opis}</div>
       <div class="copy-box">
         <textarea id="${id}" readonly rows="${Math.min(terms.length, 12)}">${terms.map(esc).join('\n')}</textarea>
         <button onclick="copyBox(this, '${id}')">Kopiuj</button>
       </div>`;
 }
-
-const OPIS_KOPIOWANIA = 'Wklej w Google Ads jako <strong>wykluczające słowa kluczowe</strong>. Nawiasy kwadratowe oznaczają dopasowanie ścisłe — wycinają dokładnie te zapytania, a nie ich szersze warianty; cudzysłów to dopasowanie do wyrażenia z rekomendacji. Hasła z rekomendacją „Zostaw” albo „Do decyzji” są pominięte.';
 
 // ============================================================
 // SEKCJA KAMPANII
@@ -301,8 +248,6 @@ const OPIS_KOPIOWANIA = 'Wklej w Google Ads jako <strong>wykluczające słowa kl
 // ten raport. Reszta zwinięta, żeby konto z 30 kampaniami dało się przejrzeć.
 // `rozwin` wymusza rozwinięcie także bez pewnych: gdy na całym koncie nie ma ani
 // jednego pewnego hasła, raport otwierałby się w całości zwinięty i wyglądał na pusty.
-const OPIS_PEWNE = 'Sygnał potwierdzony danymi: rok kosztów bez konwersji albo ocena AI z wysoką pewnością. Te można dodać do wykluczeń bez dalszej weryfikacji.';
-const OPIS_SPRAWDZ = 'Sygnał sugerujący problem, ale niepotwierdzony: dopasowanie semantyczne nie zna specyfiki tematu, a wydajność bez pokrycia w danych rocznych opiera się na 30 dniach. Przejrzyj przed wykluczeniem.';
 const progKampanii = (k) => k.minKlikniec ? `Kampania produktowa — pod uwagę brane tylko hasła z min. ${k.minKlikniec} kliknięciami w 30 dniach.` : '';
 
 // Nagłówek sekcji kampanii — wspólny dla raportu i widgetu.
@@ -331,14 +276,12 @@ function campSection(k, isEcom, yearMap, idx, rozwin = false) {
       <div class="camp-body">
         ${progNotka}
         <div class="panel-label">Pewne — do wykluczenia (${k.pewne.length})</div>
-        <div class="panel-desc">${OPIS_PEWNE}</div>
-        ${k.pewne.length ? candidateTable(k.pewne, isEcom, yearMap, true) : '<div class="empty">✓ Brak haseł z pewnym sygnałem do wykluczenia.</div>'}
+        ${k.pewne.length ? candidateTable(k.pewne, isEcom, yearMap) : '<div class="empty">✓ Brak haseł z pewnym sygnałem do wykluczenia.</div>'}
 
         <div class="panel-label">Do sprawdzenia — decyduje człowiek (${k.doSprawdzenia.length})</div>
-        <div class="panel-desc">${OPIS_SPRAWDZ}</div>
-        ${k.doSprawdzenia.length ? candidateTable(k.doSprawdzenia, isEcom, yearMap, false) : '<div class="empty">✓ Brak haseł do ręcznego sprawdzenia.</div>'}
+        ${k.doSprawdzenia.length ? candidateTable(k.doSprawdzenia, isEcom, yearMap) : '<div class="empty">✓ Brak haseł do ręcznego sprawdzenia.</div>'}
 
-        ${copyBox(k.pewne, `copy-camp-${idx}`, 'Do skopiowania — pewne z tej kampanii', `${OPIS_KOPIOWANIA} Dodaj je w kampanii <strong>${esc(k.camp)}</strong>.`)}
+        ${copyBox(k.pewne, `copy-camp-${idx}`, 'Do skopiowania — pewne z tej kampanii')}
       </div>
     </details>`;
 }
@@ -371,7 +314,7 @@ const kpi = (label, value, sub = '', cls = '') =>
     `<div class="kpi ${cls}"><div class="kpi-label">${esc(label)}</div><div class="kpi-value">${value}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div>`;
 
 export function buildReport({
-    accountName, isEcom, industry, dates, benchOpis,
+    accountName, isEcom, industry, dates,
     kampanie, yearMap,
     hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny,
     juzWykluczone = { hasel: 0, koszt: 0 }
@@ -402,17 +345,11 @@ export function buildReport({
   <div class="kpi-grid">
     ${kafelki({ kampanie, hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone }).map(([l, v, p, t]) => kpi(l, v, esc(p), KLASA_KPI[t] || '')).join('\n    ')}
   </div>
-  <div class="panel-desc" style="margin-top:14px">
-    Punkt odniesienia przy ocenie: <strong style="color:var(--text2)">${esc(benchOpis)}</strong>.
-    Sygnały liczone są per kampania, bo „drogo" w jednej kampanii znaczy co innego niż w drugiej — dlatego listy są poniżej rozbite na kampanie, tak jak dodaje się wykluczające w koncie.
-    Hasła słabe w ostatnich 30 dniach, ale trzymające cel w skali roku, zostały z list <strong style="color:var(--text2)">usunięte</strong> — rok ma więcej danych niż miesiąc.
-  </div>
 </div>
 
 <div class="section">
   <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px">
     <span class="section-title" style="margin:0">Hasła do wykluczenia — per kampania</span>
-    <span style="font-size:0.75em; color:var(--text3)">kliknij nazwę kampanii, żeby zwinąć lub rozwinąć</span>
     <button class="camp-toggle-all" onclick="toggleAllCamps(this)">Rozwiń wszystkie</button>
   </div>
 
@@ -428,8 +365,7 @@ export function buildReport({
 ${pewne.length && zKandydatami.length > 1 ? `
 <div class="section">
   <div class="section-title">Wszystkie pewne razem</div>
-  ${copyBox(pewne, 'copy-pewne', 'Do skopiowania — pewne ze wszystkich kampanii',
-        `${OPIS_KOPIOWANIA} Ta lista łączy kampanie — użyj jej tylko, jeśli dodajesz wykluczenia do <strong>wspólnej listy</strong> na poziomie konta. Do pojedynczych kampanii bierz listy z sekcji wyżej.`)}
+  ${copyBox(pewne, 'copy-pewne', 'Do skopiowania — pewne ze wszystkich kampanii')}
 </div>` : ''}
 
 <div class="footer">
@@ -459,67 +395,59 @@ ${motywSkrypt()}
 // ============================================================
 
 // Szablon widgetu: ten sam układ co plik raportu — nagłówek, podsumowanie, sekcja na kampanię
-// z dwiema tabelami (te same kolumny) i listą do wklejenia, lista zbiorcza. Rekomendacja i powody
-// („Uwagi” pliku) stoją pod hasłem w pierwszej kolumnie — widget ma ok. 680 px, a kolumna na
-// końcu wąskiej tabeli byłaby schowana za przewijaniem. Sekcje są zawsze rozwinięte (widget nie zna <details>). Wiersz w danych:
-// [hasło, wyśw., klik., koszt, konw., wartość, rok: [koszt, konw., wartość, klik.] | 0,
-//  uwagi: [[tekst, czerwony]], rekomendacja: [opis, ton, uzasadnienie] | 0]
+// z dwiema listami haseł i listą do wklejenia, lista zbiorcza. Sekcje zawsze rozwinięte (widget
+// nie zna <details>). Wiersz hasła jak w pliku (candidateRow): nazwa, plakietka, jedno zdanie,
+// dwie linie liczb — teksty linii liczone jak w linieMetryk. Wiersz w danych:
+// [hasło, wyśw., klik., koszt, konw., wartość, rok: [koszt, konw., wartość, klik.] | 0, zdanie, plakietka: [opis, ton] | 0]
 const STYL_WIDGETU = `.aw .c{border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin:0 0 10px}
-.aw .u{display:inline-block;font-size:11px;background:var(--surface-2);border-radius:4px;padding:1px 6px;margin:1px 2px 1px 0}
-.aw .u.z{background:var(--bg-danger);color:var(--text-danger)}
-.aw td.n{min-width:300px;max-width:340px}
-.aw td.n .p{display:inline-block;margin:3px 0 0}`;
+.aw .w{padding:8px 0;border-bottom:1px solid var(--border)}.aw .w:last-child{border-bottom:none}
+.aw .w .p{margin-left:6px}.aw .zd{font-size:13px;margin-top:2px}.aw .w .m{margin:1px 0}`;
 
 const SZABLON_WIDGETU = `var e=D.e,o='';
-function kol(){var g='<tr><th></th><th class="r" colspan="'+(e?8:7)+'">OSTATNIE 30 DNI</th><th class="r" colspan="4">OSTATNI ROK</th></tr>';
-return g+'<tr><th>Hasło · rekomendacja · uwagi</th><th class="r">Wyśw.</th><th class="r">Kliknięcia</th><th class="r">Koszt</th><th class="r">CTR</th><th class="r">Konw.</th>'
-+(e?'<th class="r">Wart. konw.</th><th class="r">ROAS</th>':'<th class="r">Koszt konw.</th>')+'<th class="r">Wsp. konw.</th>'
-+'<th class="r">Koszt</th><th class="r">Konw.</th><th class="r">'+(e?'ROAS':'Koszt konw.')+'</th><th class="r">Wsp. konw.</th></tr>'}
-function td(x){return '<td class="r">'+x+'</td>'}
-function wiersz(w){var y=w[6],r=w[8],u='';
-if(r)u+='<span class="p '+r[1]+'">'+h(r[0])+'</span>'+(r[2]?'<span class="sub">'+h(r[2])+'</span>':'');
-w[7].forEach(function(x){u+='<span class="u'+(x[1]?' z':'')+'">'+h(x[0])+'</span>'});
-var s='<tr><td class="n"><b>'+h(w[0])+'</b><br>'+u+'</td>'+td(f(w[1]))+td(f(w[2]))+td('<b>'+m(w[3])+'</b>')+td(pr(w[1]?w[2]/w[1]*100:0,2))+td(f(w[4],1))
-+(e?td(m(w[5]))+td(w[3]?f(w[5]/w[3],2):'–'):td(w[4]?m(w[3]/w[4]):'–'))+td(pr(w[2]?w[4]/w[2]*100:0,1));
-s+=y?td('<b>'+m(y[0])+'</b>')+td(f(y[1],1))+td(e?(y[0]?f(y[2]/y[0],2):'–'):(y[1]?m(y[0]/y[1]):'–'))+td(pr(y[3]?y[1]/y[3]*100:0,1)):td('–')+td('–')+td('–')+td('–');
-return s+'</tr>'}
-function tab(t,opis,l,n,pusta){o+='<h3>'+t+' ('+f(l.n)+')</h3><p class="m">'+opis+'</p>';
+function pc(a,b,d){return f(b>0?a/b*100:0,d)+'%'}
+function wy(c,k,v){return e?'ROAS '+(c>0?f(v/c,2):'–'):'koszt konw. '+(k>0?m(c/k):'–')}
+function wiersz(w){var y=w[6],r=w[8];
+var d='30 dni: '+f(w[1])+' wyśw. · '+f(w[2])+' klik. · '+m(w[3])+' · CTR '+pc(w[2],w[1],2)+' · '+f(w[4],1)+' konw.'+(e?' · wartość '+m(w[5]):'')+' · '+wy(w[3],w[4],w[5])+' · wsp. konw. '+pc(w[4],w[2],1);
+var k=y?'Rok: '+m(y[0])+' · '+f(y[1],1)+' konw. · '+wy(y[0],y[1],y[2])+' · wsp. konw. '+pc(y[1],y[3],1):'Rok: brak danych';
+return '<div class="w"><b>'+h(w[0])+'</b>'+(r?'<span class="p '+r[1]+'">'+h(r[0])+'</span>':'')+'<div class="zd">'+h(w[7])+'</div><div class="m">'+h(d)+'</div><div class="m">'+h(k)+'</div></div>'}
+function tab(t,l,n,pusta){o+='<h3>'+t+' ('+f(l.n)+')</h3>';
 if(!l.w.length){o+='<p class="m">'+pusta+'</p>';return}
 if(n)o+='<p class="m">'+h(n)+'</p>';
-o+='<div class="t"><table>'+kol()+l.w.map(wiersz).join('')+'</table></div>'}
-function kop(t,opis,l){if(l.length)o+='<h3>'+t+' ('+l.length+')</h3><p class="m">'+opis+'</p><pre>'+h(l.join('\\n'))+'</pre>'}
+o+=l.w.map(wiersz).join('')}
+function kop(t,l){if(l.length)o+='<h3>'+t+' ('+l.length+')</h3><pre>'+h(l.join('\\n'))+'</pre>'}
 o+='<h2>'+h(D.konto)+' <span class="p">'+(e?'ecommerce':'leadgen')+'</span></h2><p class="s">Wykluczające słowa kluczowe — kandydaci'+(D.branza?' · '+h(D.branza):'')
 +' · okres oceny: '+h(D.o30)+' · kontekst roczny: '+h(D.oRok)+' · wygenerowano: '+h(D.gen)+'</p>';
 o+='<h3>Podsumowanie</h3><div class="k">'+D.kpi.map(function(k){return '<div class="'+k[3]+'"><span>'+h(k[0])+'</span><b>'+h(k[1])+'</b><span>'+h(k[2])+'</span></div>'}).join('')+'</div>';
-o+='<p class="m">Punkt odniesienia przy ocenie: '+h(D.bench)+'. Sygnały liczone są per kampania, dlatego listy są rozbite na kampanie. Hasła słabe w 30 dniach, ale trzymające cel w skali roku, zostały z list usunięte.</p>';
 o+='<h3>Hasła do wykluczenia — per kampania</h3>';
 if(!D.kampanie.length)o+='<p class="m">✓ Żadna kampania nie ma kandydatów do wykluczenia.</p>';
 D.kampanie.forEach(function(k){o+='<div class="c"><b>'+h(k.n)+'</b> '+(k.t?'<span class="p">'+h(k.t)+'</span> ':'')+'<span class="p'+(k.mp?' z':'')+'">'+h(k.badge)+'</span><span class="sub">'+h(k.meta)+'</span>';
 if(k.prog)o+='<p class="m">'+h(k.prog)+'</p>';
-tab('Pewne — do wykluczenia',D.op,k.p,k.pn,'✓ Brak haseł z pewnym sygnałem do wykluczenia.');
-tab('Do sprawdzenia — decyduje człowiek',D.os,k.s,k.sn,'✓ Brak haseł do ręcznego sprawdzenia.');
-kop('Do skopiowania — pewne z tej kampanii',D.ok+' Dodaj je w kampanii '+h(k.n)+'.',k.kop);o+='</div>'});
+tab('Pewne — do wykluczenia',k.p,k.pn,'✓ Brak haseł z pewnym sygnałem do wykluczenia.');
+tab('Do sprawdzenia — decyduje człowiek',k.s,k.sn,'✓ Brak haseł do ręcznego sprawdzenia.');
+kop('Do skopiowania — pewne z tej kampanii',k.kop);o+='</div>'});
 if(D.bez.length)o+='<p class="m">Bez kandydatów ('+D.bez.length+'): '+D.bez.map(h).join(' · ')+'</p>';
-if(D.wsz)kop('Wszystkie pewne razem — do skopiowania',D.ok+' Ta lista łączy kampanie — tylko do wspólnej listy wykluczeń konta.',D.wsz);
+if(D.wsz)kop('Do skopiowania — pewne ze wszystkich kampanii',D.wsz);
 o+='<p class="m">Dokument roboczy. Wykluczenia dodajesz sam w Google Ads — raport niczego nie zmienia na koncie.</p>';
 R.innerHTML=o;`;
 
 /**
  * Raport w rozmowie (show_widget): ten sam układ i te same pozycje co plik raportu
- * (buildReport), jako dane JSON + szablon. Każdy wiersz ma powody i rekomendację.
+ * (buildReport), jako dane JSON + szablon. Każdy wiersz ma plakietkę decyzji i jedno zdanie.
  * Zwraca obiekt z widget.js (html, rozmiar danych i szablonu).
  */
 export function widgetRaportu({
-    accountName, isEcom, industry, dates, benchOpis, kampanie, yearMap,
+    accountName, isEcom, industry, dates, kampanie, yearMap,
     hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone = { hasel: 0, koszt: 0 }
 }) {
+    // Kwoty do grosza, konwersje do tysięcznych (bywają ułamkowe) — liczby w liniach wychodzą
+    // takie same jak w pliku.
     const r2 = (n) => Math.round((n || 0) * 100) / 100;
+    const r3 = (n) => Math.round((n || 0) * 1000) / 1000;
     const wiersz = (c) => {
         const t = c.row, y = yearOf(yearMap, t), r = c.rekomendacja;
-        return [t.term, t.impressions, t.clicks, r2(t.cost), r2(t.conversions), r2(t.value),
-            y ? [r2(y.cost), r2(y.conversions), r2(y.value), y.clicks] : 0,
-            [...(c.jestSlowemKluczowym ? [[SLOWO_KLUCZOWE, 0]] : []), ...c.reasons.map(x => [x.text, poziomSygnalu(x, y) === 'pewny' ? 1 : 0])],
-            r ? [opisRekomendacji(r), TON_DECYZJI[r.decyzja], r.uzasadnienie] : 0];
+        return [t.term, t.impressions, t.clicks, r2(t.cost), r3(t.conversions), r2(t.value),
+            y ? [r2(y.cost), r3(y.conversions), r2(y.value), y.clicks] : 0,
+            zdanie(c), r ? [opisRekomendacji(r), TON_DECYZJI[r.decyzja]] : 0];
     };
     const tabela = (list) => ({ w: list.slice(0, MAX_WIERSZY).map(wiersz), n: list.length });
     const zKandydatami = kampanie.filter(k => k.pewne.length || k.doSprawdzenia.length);
@@ -529,8 +457,6 @@ export function widgetRaportu({
         o30: fmtPeriod(dates.days30.start, dates.days30.end), oRok: fmtPeriod(dates.days365.start, dates.days365.end),
         gen: new Date().toLocaleDateString('pl-PL'),
         kpi: kafelki({ kampanie, hasel, kosztCalosc, ocenionychAI, niepewnychDoOceny, juzWykluczone }),
-        bench: benchOpis,
-        op: OPIS_PEWNE, os: OPIS_SPRAWDZ, ok: OPIS_KOPIOWANIA.replace(/<[^>]+>/g, ''),
         kampanie: zKandydatami.map(k => {
             const { maPewne, badge, meta } = naglowekKampanii(k);
             return { n: k.camp, t: k.typ || '', badge, meta, mp: maPewne ? 1 : 0, prog: progKampanii(k),

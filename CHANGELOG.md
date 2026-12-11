@@ -14,9 +14,9 @@ restarcie sesji. Szczegóły każdego skilla: `.claude/skills/<skill>/SKILL.md`.
 - **Raport wykluczeń haseł w rozmowie** (`gads-wykluczenia-hasel`). W aplikacji Claude na
   komputer i na claude.ai agent pokazuje cały raport prosto w rozmowie, w kolorach aplikacji
   (jasny i ciemny motyw): te same liczby, kampanie, tabele i listy do wklejenia co w pliku.
-  Przy każdym haśle jest powód i rekomendacja agenta: Wyklucz (z dopasowaniem), Zostaw albo
-  Do decyzji, z jednym zdaniem uzasadnienia — ta sama w rozmowie i w pliku, a lista do wklejenia
-  ją uwzględnia. Plik raportu zostaje, a agent zawsze podaje ścieżkę. W terminalu i w VS Code
+  Każde hasło to nazwa, rekomendacja agenta — Wyklucz (z dopasowaniem), Zostaw albo Do decyzji —
+  z jednym zdaniem uzasadnienia i dwie krótkie linie liczb (30 dni i rok) zamiast szerokiej tabeli;
+  bez opisów sekcji. Rekomendacja jest ta sama w rozmowie i w pliku, a lista do wklejenia ją uwzględnia. Plik raportu zostaje, a agent zawsze podaje ścieżkę. W terminalu i w VS Code
   raport sam otwiera się w przeglądarce domyślnej (także na Windows, gdzie kliknięcie pliku
   `.html` potrafi otworzyć Notatnik). Raport pokazuje się dopiero po ocenie AI, czyli w drugim przebiegu.
 

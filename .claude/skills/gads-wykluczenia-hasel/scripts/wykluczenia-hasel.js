@@ -706,8 +706,8 @@ function dopiszDoRekomendacji(sciezka, kampanie) {
         '[{"term": "…", "kampania": "…", "decyzja": "Wyklucz" | "Zostaw" | "Do decyzji", "negatyw": "[hasło]" albo "\"rdzeń\"" (tylko przy Wyklucz), "uzasadnienie": "jedno krótkie zdanie"}].',
         '"negatyw" to dokładnie to, co trafi do listy do wklejenia: domyślnie ścisłe [hasło]; do wyrażenia tylko dla marki',
         'konkurencji albo tematu całkiem spoza oferty, skrócone do rdzenia, który nie wytnie trafionych zapytań.',
-        '"Zostaw" i "Do decyzji" nie trafiają do listy do wklejenia. Uzasadnienie pisz dla właściciela konta: co to za ruch',
-        'i dlaczego tak — bez powtarzania liczb z pola "powod", które raport pokazuje obok.',
+        '"Zostaw" i "Do decyzji" nie trafiają do listy do wklejenia. "uzasadnienie" to jedyne zdanie przy haśle w raporcie',
+        '(zastępuje "powod" ze skryptu): napisz w nim dla właściciela konta, co to za ruch i dlaczego taka decyzja.',
     ].join(' ');
     writeFileSync(sciezka, JSON.stringify(payload, null, 2), 'utf8');
     return lista.length;
